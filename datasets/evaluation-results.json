@@ -1,0 +1,53 @@
+{
+  "routing": {
+    "training_cases": 81,
+    "test_cases": 27,
+    "accuracy": 0.7777777777777778,
+    "macro_f1": 0.7595238095238095,
+    "keyword_accuracy": 1.0,
+    "keyword_macro_f1": 1.0
+  },
+  "duplicate_detection": {
+    "cases": 8,
+    "precision": 1.0,
+    "recall": 0.75,
+    "f1": 0.8571
+  },
+  "escalation": {
+    "cases": 12,
+    "correct": 12
+  },
+  "evidence_exact": {
+    "cases": 36,
+    "precision": 1.0,
+    "recall": 0.5,
+    "f1": 0.6667
+  },
+  "evidence_exact_or_perceptual": {
+    "cases": 36,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "initial_ownership_traceability": {
+    "cases": 12,
+    "complete": 12
+  },
+  "closure_traceability": {
+    "cases": 7,
+    "complete": 7
+  },
+  "pattern_threshold_conformance": {
+    "cases": 18,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "manual_comparison": {
+    "assumption": "Each due complaint needs one direct check and one escalation record if overdue.",
+    "manual_checks": 12,
+    "manual_escalation_entries": 6,
+    "automated_sweep_calls": 1,
+    "automated_escalations": 6
+  }
+}

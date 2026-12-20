@@ -1,0 +1,118 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column as col
+
+from .db import Base
+
+def now():
+    return int(datetime.now(timezone.utc).timestamp())
+
+class Department(Base):
+    __tablename__ = "departments"
+    id: Mapped[int] = col(primary_key=True)
+    name: Mapped[str] = col(String(100), unique=True)
+    sla_hours: Mapped[int] = col(default=72)
+    escalation_role: Mapped[str] = col(String(20), default="supervisor")
+    verification_hours: Mapped[int] = col(default=72)
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = col(primary_key=True)
+    email: Mapped[str] = col(String(254), unique=True)
+    name: Mapped[str] = col(String(100))
+    password: Mapped[str] = col(String(255))
+    role: Mapped[str] = col(String(20), default="citizen")
+    department_id: Mapped[int | None] = col(ForeignKey("departments.id"))
+
+class Category(Base):
+    __tablename__ = "categories"
+    id: Mapped[int] = col(primary_key=True)
+    name: Mapped[str] = col(String(100), unique=True)
+    department_id: Mapped[int] = col(ForeignKey("departments.id"))
+
+class Complaint(Base):
+    __tablename__ = "complaints"
+    id: Mapped[int] = col(primary_key=True)
+    citizen_id: Mapped[int] = col(ForeignKey("users.id"), index=True)
+    category_id: Mapped[int] = col(ForeignKey("categories.id"), index=True)
+    department_id: Mapped[int] = col(ForeignKey("departments.id"), index=True)
+    officer_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    title: Mapped[str] = col(String(160))
+    description: Mapped[str] = col(Text)
+    address: Mapped[str] = col(String(300))
+    ward: Mapped[str] = col(String(100), index=True)
+    latitude: Mapped[float | None] = col(Float)
+    longitude: Mapped[float | None] = col(Float)
+    priority: Mapped[str] = col(String(20))
+    state: Mapped[str] = col(String(40), index=True)
+    created_at: Mapped[int] = col(default=now)
+    deadline: Mapped[int] = col(index=True)
+    original_deadline: Mapped[int]
+    escalated_at: Mapped[int | None]
+    closed_at: Mapped[int | None]
+    demo_offset: Mapped[int] = col(default=0)
+    synthetic: Mapped[bool] = col(Boolean, default=False)
+    prediction: Mapped[dict] = col(JSON, default=dict)
+
+class Audit(Base):
+    __tablename__ = "audit_events"
+    id: Mapped[int] = col(primary_key=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"), index=True)
+    actor_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    actor_role: Mapped[str] = col(String(20))
+    action: Mapped[str] = col(String(40))
+    previous: Mapped[str] = col(String(40))
+    state: Mapped[str] = col(String(40))
+    reason: Mapped[str] = col(Text)
+    timestamp: Mapped[int] = col(default=now)
+    details: Mapped[dict] = col(JSON, default=dict)
+
+class Resolution(Base):
+    __tablename__ = "resolutions"
+    id: Mapped[int] = col(primary_key=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"), index=True)
+    officer_id: Mapped[int] = col(ForeignKey("users.id"))
+    action: Mapped[str] = col(String(200))
+    remarks: Mapped[str] = col(Text)
+    submitted_at: Mapped[int] = col(default=now)
+    decision: Mapped[str | None] = col(String(20))
+    decision_at: Mapped[int | None]
+    reason: Mapped[str | None] = col(Text)
+
+class Evidence(Base):
+    __tablename__ = "evidence_records"
+    id: Mapped[int] = col(primary_key=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"), index=True)
+    resolution_id: Mapped[int | None] = col(ForeignKey("resolutions.id"))
+    kind: Mapped[str] = col(String(20))
+    sha256: Mapped[str] = col(String(64), index=True)
+    phash: Mapped[str] = col(String(16))
+    media_type: Mapped[str] = col(String(30))
+    storage_key: Mapped[str] = col(String(40), unique=True)
+    content: Mapped[bytes | None] = col(LargeBinary)
+    checks: Mapped[dict] = col(JSON)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("user_id", "event_key"),)
+    id: Mapped[int] = col(primary_key=True)
+    user_id: Mapped[int] = col(ForeignKey("users.id"), index=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"))
+    event_key: Mapped[str] = col(String(100))
+    message: Mapped[str] = col(String(300))
+    created_at: Mapped[int] = col(default=now)
+    read: Mapped[bool] = col(default=False)
+
+class Support(Base):
+    __tablename__ = "complaint_support"
+    __table_args__ = (UniqueConstraint("complaint_id", "citizen_id"),)
+    id: Mapped[int] = col(primary_key=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"))
+    citizen_id: Mapped[int] = col(ForeignKey("users.id"))
+
+class RateLimit(Base):
+    __tablename__ = "rate_limits"
+    key: Mapped[str] = col(String(100), primary_key=True)
+    count: Mapped[int] = col(Integer, default=0)
+    expires: Mapped[int] = col(index=True)

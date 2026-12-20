@@ -1,0 +1,29 @@
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+FOLDER = tempfile.TemporaryDirectory(prefix="civictrace-test-")
+os.environ["DATABASE_URL"] = "sqlite:///" + (Path(FOLDER.name) / "test.db").as_posix()
+os.environ["DEMO_MODE"] = "1"
+os.environ["DEMO_PASSWORD"] = "CivicTrace2027!"
+os.environ["APP_ENV"] = "test"
+os.environ["DISABLE_CLOCK"] = "1"
+os.environ["EVIDENCE_STORAGE"] = "database"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import Base, Session, engine
+from app.main import app
+from app.seed import populate
+
+@pytest.fixture(scope="session")
+def client():
+    Base.metadata.create_all(engine)
+    with Session() as session:
+        populate(session)
+    with TestClient(app) as test_client:
+        yield test_client
+    engine.dispose()

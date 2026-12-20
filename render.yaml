@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: civictrace
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/ready
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "1"
+      - key: ISOLATED_DEMO
+        value: "1"
+      - key: DISABLE_CLOCK
+        value: "1"
+      - key: EVIDENCE_STORAGE
+        value: database
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DEMO_CITIZEN_PASSWORD
+        generateValue: true
+      - key: DEMO_OFFICER_PASSWORD
+        generateValue: true
+      - key: DEMO_SUPERVISOR_PASSWORD
+        generateValue: true
+      - key: DEMO_ADMIN_PASSWORD
+        generateValue: true
