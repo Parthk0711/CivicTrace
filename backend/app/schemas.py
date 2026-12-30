@@ -36,7 +36,7 @@ class Submission(Location):
         return self
 
 class Action(BaseModel):
-    action: Literal["start", "note", "clarification", "transfer", "resolution", "recategorize",
+    action: Literal["start", "progress", "note", "clarification", "transfer", "resolution", "recategorize",
                     "accept", "reject", "supplement", "reopen", "close", "reassign", "deadline"]
     reason: str = Field(default="", max_length=3000)
     work: str = Field(default="", max_length=200)

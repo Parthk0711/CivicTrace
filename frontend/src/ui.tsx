@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { ArrowDownRight, CheckCircle2, CircleAlert, Inbox, Moon, Phone, Sun } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, date, remaining, type Complaint, type User } from './api'
+import { DownloadReport } from './CaseTools'
 import { translations } from './locales'
 
 export const AppContext = createContext<{ user: User | null; setUser: (user: User | null) => void; language: string; changeLanguage: (lang: string) => void; toast: (message: string) => void }>({ user: null, setUser: () => {}, language: 'en', changeLanguage: () => {}, toast: () => {} })
@@ -73,7 +74,7 @@ export function Metrics({ items }: { items: { label: string; value: ReactNode; i
 export function ComplaintTable({ rows }: { rows: Complaint[] }) {
   if (!rows.length) return <Empty>No complaints match this view.</Empty>
   return <div className="table-scroll"><table><thead><tr><th>Complaint</th><th>Status</th><th>Department</th><th>TraceClock</th></tr></thead><tbody>
-    {rows.map(row => <tr key={row.id}><td><Link className="table-link" to={`/workspace/complaints/${row.id}`}>{row.title}</Link><small>{row.reference} · {row.ward}</small></td><td><Badge state={row.state}/></td><td>{row.department}</td><td><Clock row={row}/></td></tr>)}
+    {rows.map(row => <tr key={row.id}><td><Link className="table-link" to={`/workspace/complaints/${row.id}`}>{row.title}</Link><small>{row.reference} · {row.ward}</small><DownloadReport row={row} small/></td><td><Badge state={row.state}/></td><td>{row.department}</td><td><Clock row={row}/></td></tr>)}
   </tbody></table></div>
 }
 export function Toast({ value }: { value: string }) {

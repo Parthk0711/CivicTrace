@@ -43,8 +43,8 @@ def email_address(value):
         raise HTTPException(422, "Enter a valid email address.")
     return value
 
-def limited(session, request: Request, scope, maximum, seconds):
-    identity = request.client.host if request.client else "unknown"
+def limited(session, request: Request, scope, maximum, seconds, *, shared=False):
+    identity = request.client.host if request.client and not shared else "shared"
     timestamp = now()
     window = timestamp // seconds
     key = hashlib.sha256(f"{scope}:{identity}:{window}".encode()).hexdigest()
@@ -71,9 +71,16 @@ def register(session, data):
         raise HTTPException(422, "Use an email outside the reserved demo domain.")
     with heavy_work:
         password_hash = passwords.hash(data.password)
-    user = User(email=email, name=data.name.strip(), password=password_hash)
+    from .accounts import registration
+    return registration(session, data.name.strip(), email, password_hash)
+
+
+def activate(session, user):
+    from .mail import account_notice
     session.add(user)
     try:
+        session.flush()
+        account_notice(session, user, "welcome", "Welcome to CivicTrace", "welcome")
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -99,9 +106,13 @@ def login(session, data):
         session.commit()
     if not user:
         raise HTTPException(401, "Invalid email or password.")
+    return grant(user)
+
+
+def grant(user):
     expires = datetime.now(timezone.utc) + timedelta(hours=2)
     return {
-        "access_token": jwt.encode({"sub": str(user.id), "exp": expires, "aud": "civictrace"}, SECRET, algorithm="HS256"),
+        "access_token": jwt.encode({"sub": str(user.id), "sv": user.session_version, "exp": expires, "aud": "civictrace"}, SECRET, algorithm="HS256"),
         "user": profile(user),
     }
 
@@ -113,7 +124,7 @@ def current_user(token=Depends(bearer), session=Depends(database)):
         user = session.get(User, int(claims["sub"]))
     except (jwt.PyJWTError, ValueError):
         user = None
-    if user is None:
+    if user is None or claims.get("sv", 0) != user.session_version:
         raise HTTPException(401, "Sign in to continue.")
     return user
 

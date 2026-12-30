@@ -14,6 +14,7 @@ COPY backend/requirements-runtime.txt ./backend/requirements-runtime.txt
 RUN pip install --no-cache-dir -r backend/requirements-runtime.txt
 COPY backend/ ./backend/
 RUN PYTHONPATH=backend python -c "from app.vision import encoder; encoder()"
+RUN PYTHONPATH=backend python -c "from app.reports import document; pdf=document('font-check'); pdf.field('Sample', 'Test'); pdf.output()"
 COPY datasets/routing.csv ./datasets/routing.csv
 COPY scripts/start.sh ./scripts/start.sh
 COPY --from=frontend /build/dist ./frontend/dist

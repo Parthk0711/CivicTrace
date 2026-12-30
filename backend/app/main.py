@@ -17,17 +17,20 @@ from .auth import Credentials, Registration, current_user, limited, login, profi
 from .db import DEMO, PRODUCTION, ROOT, Session, database
 from .ml import predict
 from .vision import screen
-from . import turnstile
+from . import turnstile, accounts, mail, reports
 from .reviews import Review, own_review, save_review, satisfaction
-from .models import Feedback, AdminHistory
+from .models import Feedback, AdminHistory, Challenge
 from .models import Audit, Category, Complaint, Department, Evidence, Notification, RateLimit, Resolution, Support, User, now
 from .schemas import Action, CategoryInput, DepartmentInput, RoleInput, Submission, Suggestion
 from .workflow import (CLOSED, audit, complaint_code, duplicates, evaluate_deadlines, evidence, lookup,
                        scope, serialize, submit, transition)
 
-def sweep():
+def sweep(startup=False):
     with Session() as session:
+        session.info["suppress_mail"] = startup
         evaluate_deadlines(session)
+        session.execute(update(Challenge).where(Challenge.password_hash.is_not(None),
+                        Challenge.issued < now()-86400).values(password_hash=None, used=True))
         session.execute(delete(RateLimit).where(RateLimit.expires < now() - 3600))
         session.commit()
 
@@ -43,15 +46,19 @@ async def clock_task():
 async def lifespan(_):
     if PRODUCTION:
         # Complete overdue work before the first request after a cold start.
-        await asyncio.to_thread(sweep)
+        await asyncio.to_thread(sweep, True)
+    sender = asyncio.create_task(mail.worker()) if mail.configured() else None
     task = asyncio.create_task(clock_task()) if not PRODUCTION and os.getenv("DISABLE_CLOCK") != "1" else None
     yield
-    if task:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+    for job in (sender, task):
+        if job:
+            job.cancel()
+            with suppress(asyncio.CancelledError):
+                await job
 
 app = FastAPI(title="CivicTrace", version="1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.include_router(accounts.router)
+app.include_router(reports.router)
 origins = [part.strip() for part in os.getenv("ALLOWED_ORIGINS", "").split(",") if part.strip()]
 if origins:
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PATCH", "PUT"],
@@ -277,7 +284,7 @@ def dashboard(session=Depends(database), user=Depends(current_user)):
     def order(r):
         return (r["state"] != "Disputed", not r["overdue"], r["priority"] != "Urgent", r["deadline"])
     activity = session.execute(select(Audit.timestamp, Audit.complaint_id, Audit.state, Audit.action)
-                               .join(Complaint, Complaint.id == Audit.complaint_id).where(scope(user))
+                               .join(Complaint, Complaint.id == Audit.complaint_id).where(scope(user), Audit.action != "note" if own else True)
                                .order_by(Audit.timestamp.desc(), Audit.id.desc()).limit(6)).mappings().all()
     return {"activity": activity, "satisfaction": None if own else satisfaction(session, rows, dict(session.execute(
                 select(Department.id, Department.name)).all())),
@@ -316,8 +323,12 @@ def complaint_detail(complaint_id: int, session=Depends(database), user=Depends(
     evaluate_deadlines(session)
     row = lookup(session, user, complaint_id)
     review = own_review(session, row.id) if user.role == "citizen" else None
-    return {**complaint_view(session, row), "feedback": serialize(review) if review and review.citizen_id == user.id else None,
-            "timeline": [serialize(event) for event in session.scalars(select(Audit).where(Audit.complaint_id == row.id).order_by(Audit.id))],
+    attempt = session.scalar(select(Resolution).where(Resolution.complaint_id == row.id)
+                             .order_by(Resolution.id.desc()))
+    verification_end = (attempt.submitted_at + session.get(Department, row.department_id).verification_hours * 3600
+                        if attempt and row.state == "Awaiting Citizen Verification" else None)
+    return {**complaint_view(session, row), "verification_end": verification_end, "feedback": serialize(review) if review and review.citizen_id == user.id else None,
+            "timeline": [serialize(event) for event in session.scalars(select(Audit).where(Audit.complaint_id == row.id, Audit.action != "note" if user.role == "citizen" else True).order_by(Audit.id))],
             "resolutions": [serialize(item) for item in session.scalars(select(Resolution).where(Resolution.complaint_id == row.id).order_by(Resolution.id))],
             "evidence": [serialize(item, ("content", "storage_key", "sha256", "phash")) for item in session.scalars(
                 select(Evidence).options(defer(Evidence.content)).where(Evidence.complaint_id == row.id).order_by(Evidence.id))],
@@ -363,16 +374,28 @@ def image(evidence_id: int, session=Depends(database), user=Depends(current_user
     return FileResponse(ROOT / "evidence" / item.storage_key, media_type=item.media_type, headers=headers)
 
 @app.get("/api/notifications")
-def notifications(session=Depends(database), user=Depends(current_user)):
-    items = session.scalars(select(Notification).where(Notification.user_id == user.id)
-                            .order_by(Notification.id.desc()).limit(100)).all()
-    unread = session.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id, Notification.read.is_(False)))
-    return {"unread": unread, "items": [serialize(row) for row in items]}
+def notifications(page: int = 1, size: int = 20, category: str = "all",
+                  session=Depends(database), user=Depends(current_user)):
+    page, size = max(1, min(page, 100000)), max(1, min(size, 50))
+    own = Notification.user_id == user.id
+    filtered = select(Notification).where(own)
+    if category == "unread":
+        filtered = filtered.where(~Notification.read)
+    elif category != "all":
+        filtered = filtered.where(Notification.category == category)
+    items = session.scalars(filtered.order_by(Notification.id.desc()).offset((page-1)*size).limit(size+1)).all()
+    unread = session.scalar(select(func.count(Notification.id)).where(own, ~Notification.read))
+    ids = {item.complaint_id for item in items[:size] if item.complaint_id}
+    refs = {c.id: complaint_code(c) for c in session.execute(select(Complaint.id, Complaint.created_at)
+            .where(Complaint.id.in_(ids), scope(user)))} if ids else {}
+    result = [{**serialize(item), "reference": refs.get(item.complaint_id),
+               "complaint_id": item.complaint_id if item.complaint_id in refs else None} for item in items[:size]]
+    return {"unread": unread, "more": len(items) > size, "items": result}
 
 @app.patch("/api/notifications")
 def read_notifications(notification_id: int | None = None, session=Depends(database), user=Depends(current_user)):
     statement = update(Notification).where(Notification.user_id == user.id)
-    if notification_id:
+    if notification_id is not None:
         statement = statement.where(Notification.id == notification_id)
     count = session.execute(statement.values(read=True)).rowcount
     session.commit()
@@ -433,8 +456,10 @@ def change_role(item_id: int, data: RoleInput, session=Depends(database), user=D
                                                             Complaint.state.not_in(CLOSED)).with_for_update()).all()
         for complaint in assigned:
             complaint.officer_id = None
-            audit(session, complaint, "officer_role_changed", user, "Officer permissions changed",
+            event = audit(session, complaint, "officer_role_changed", user, "Officer permissions changed",
                   details={"previous_officer_id": target.id, "department_id": complaint.department_id})
+            from .workflow import notify
+            notify(session, complaint, event)
     target.role, target.department_id = data.role, new_department
     session.add(AdminHistory(actor_id=user.id, action="Role or department changed", target_id=target.id))
     session.commit()
@@ -486,5 +511,5 @@ def client(client_path: str):
     if client_path in {"logo.svg"} and (DIST / client_path).is_file():
         return FileResponse(DIST / client_path)
     if (DIST / "index.html").is_file():
-        return FileResponse(DIST / "index.html")
+        return FileResponse(DIST / "index.html", headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
     raise HTTPException(404, "Start the Vite frontend or build the production bundle.")

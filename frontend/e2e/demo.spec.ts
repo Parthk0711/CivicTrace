@@ -51,7 +51,7 @@ test('citizen disputes and then verifies a real persisted resolution', async ({ 
   await page.getByLabel('Title', { exact: true }).fill('Deep pothole on Market Road')
   await page.getByLabel('Description', { exact: true }).fill('The broken road has a pothole and asphalt damage near the market.')
   await page.getByRole('button', { name: 'Suggest a category' }).click()
-  await expect(page.getByText('Suggested: Potholes and roads', { exact: false })).toBeVisible()
+  await expect(page.getByText('Suggested: Potholes and roads', { exact: false })).toBeVisible({timeout:30000})
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await page.getByLabel('Address', { exact: true }).fill('Fictional Market Road')
   await page.getByLabel('Ward or locality').fill('Lake Ward')

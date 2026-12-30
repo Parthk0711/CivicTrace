@@ -245,3 +245,9 @@ Round 2 verification used disposable SQLite and TLS PostgreSQL 17 databases. See
 - The escalation policy routes to supervisors or admins. Multi-tier chains, per-category SLA exceptions, email, SMS and voice input are outside this build.
 - Hindi and Marathi cover key citizen labels, status and verification actions, authentication, new photo validation messages and feedback. Some older workspace and staff copy remains English. User-submitted descriptions are shown as written. Automated accessibility checks cover selected mobile navigation paths.
 - Complaint scenarios and routing training data are synthetic. Image validation also uses credited public-domain test photos and a pretrained visual model. Evaluation figures describe this corpus only. Deployments handling real complaints require operational privacy controls, audit retention and independently labelled evaluation data.
+
+## Local engagement upgrade (schema 0003)
+
+[Setup and release guide](docs/engagement.md) · [API](docs/api.md) · [QA and limitations](ENGAGEMENT_REPORT.md)
+
+Use a separate local database. Install the updated Python requirements and rebuild the frontend before running bootstrap. No hosted credentials are needed for local use. The normal default keeps outbound mail and mandatory registration verification off. To test the full email path without network delivery run the backend tests. Recovery explicitly reports disabled transport. Open a complaint for the workflow stages, image comparison and reports. The bell opens a preview and Settings controls optional mail. The original demo walkthrough remains available at /demo.

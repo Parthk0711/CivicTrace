@@ -16,6 +16,7 @@ def initialize():
         try:
             command.upgrade(config, "head")
             with Session() as session:
+                session.info["suppress_mail"] = True
                 populate(session)
             return
         except (OperationalError, InterfaceError):

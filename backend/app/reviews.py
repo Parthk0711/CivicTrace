@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from .auth import require
 from .models import Feedback, now
-from .workflow import audit, latest_resolution, lookup, serialize
+from .workflow import audit, notify, latest_resolution, lookup, serialize
 
 TAGS = ("Quick response", "Helpful officer", "Good quality work", "Clearly communicated updates",
         "Delayed response", "Poor communication", "Incomplete work", "Needs improvement")
@@ -54,8 +54,9 @@ def save_review(session, user, complaint_id, data, edit):
     item.updated_at = now()
     session.flush()
     # Audit actor, time and rating changes without copying private text into shared history.
-    audit(session, row, "feedback_edited" if edit else "feedback_submitted", user,
+    event = audit(session, row, "feedback_edited" if edit else "feedback_submitted", user,
           details={"feedback_id": item.id, "previous_rating": previous, "rating": item.rating})
+    notify(session, row, event, roles=("supervisor",) if item.rating <= 2 else ())
     session.commit()
     return serialize(item)
 

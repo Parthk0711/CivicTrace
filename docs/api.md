@@ -29,3 +29,15 @@ Submission and action endpoints use multipart form data with a JSON text field n
 When enabled, send a fresh turnstile_token in the login or registration JSON or inside the complaint payload. Action names are login, register and complaint. Photo checks return ACCEPTED, or an HTTP 422 decision code, or HTTP 503 for an unavailable dependency. A successful preview grants no authorization. Submission rechecks the actual bytes and final complaint context.
 
 Feedback JSON accepts a required integer rating in 1–5, an optional dimensions map (quality, timeliness, communication, experience) with integer ratings in 1–5, an optional list of distinct supported tags and an optional comment up to 500 characters. PATCH sends the replacement review. The server selects the owner, department and accepted attempt. Other roles never receive the comment. Public satisfaction and subgroup results require samples of at least three. Rates are fractions in the API and percentages in the UI.
+
+## Engagement endpoints (0003)
+
+All paths below use /api. Protected operations require the existing bearer token. POST and PUT use JSON except the existing multipart actions endpoint. Times are Unix seconds.
+
+- POST /register retains the previous result in optional mode. Mandatory mode returns verification_required, an opaque registration ticket and retry_after. No user session exists yet. The Turnstile action remains register.
+- POST /verify-email accepts ticket and a six-digit code string. Success issues access_token and user. POST /resend-code accepts ticket and returns a replacement ticket. Five verification attempts, ten minutes validity, sixty seconds between codes. A registration can be resumed from its original tab for up to a day.
+- POST /forgot-password accepts email. For valid addresses it returns a generic message, or a common 503 if recovery is unavailable. POST /reset-password accepts token, password and confirmation. A single use increments the account session version. Never put credentials in query strings.
+- GET /email-preferences returns enabled and preferences. PUT accepts a partial mapping of supported keys to booleans. Security messages cannot be disabled.
+- GET /notifications accepts page (1-based), size (1–50) and category (all, unread, updates, assignments, alerts, resolutions, account). Returns unread, items and more. Account notices have null complaint_id. PATCH /notifications?notification_id=N marks one owned row, omitting the ID marks all owned rows.
+- POST /complaints/{id}/actions accepts action progress and a nonblank reason from the active assigned officer. The existing note action is internal. GET /complaints/{id} includes verification_end and evidence uploaded_at, nullable for old evidence.
+- GET /complaints/{id}/reports/acknowledgement and /reports/resolution return private no-store A4 PDFs under the complaint access policy. Resolution returns 409 before closure. A missing or inaccessible case returns 404. Citizen comments stay private to the author.

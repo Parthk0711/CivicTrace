@@ -5,6 +5,8 @@ from pathlib import Path
 
 FOLDER = tempfile.TemporaryDirectory(prefix="civictrace-test-")
 os.environ["DATABASE_URL"] = "sqlite:///" + (Path(FOLDER.name) / "test.db").as_posix()
+os.environ["EMAIL_ENABLED"] = "0"
+os.environ["EMAIL_VERIFICATION_ENABLED"] = "0"
 os.environ["DEMO_MODE"] = "1"
 os.environ["DEMO_PASSWORD"] = "CivicTrace2027!"
 os.environ["APP_ENV"] = "test"

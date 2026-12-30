@@ -123,7 +123,9 @@ def install(session, categories, citizen, officers, supervisor):
 
         def attach(repaired, attempt=None, reuse=False):
             upload = SimpleNamespace(file=io.BytesIO(diagram(index, repaired and not reuse)))
-            evidence(session, row, [upload], "after" if repaired else "before", attempt)
+            items = evidence(session, row, [upload], "after" if repaired else "before", attempt)
+            for image in items:
+                image.uploaded_at = attempt.submitted_at if attempt else row.created_at
 
         step(start, "submitted", owner, "Submitted")
         step(start + 60, "assigned", None, "Assigned", "Initial category routing",

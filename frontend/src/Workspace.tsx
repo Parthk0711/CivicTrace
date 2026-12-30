@@ -1,3 +1,4 @@
+import { Notifications, EmailPreferences } from './Inbox'
 import { useContext, useEffect, useState, type FormEvent } from 'react'
 import { Activity, ArrowRight, Bell, ChartNoAxesCombined, ClipboardList, Clock3, FilePlus2, LayoutDashboard, LogOut, Menu, Search, Settings, ShieldCheck, Users, X } from 'lucide-react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -43,17 +44,7 @@ export function Workspace() {
     window.addEventListener('keydown',close)
     return ()=>window.removeEventListener('keydown',close)
   },[])
-  const [noticeRevision, setNoticeRevision] = useState(0)
-  const { data } = useData<Notices>(user ? '/notifications' : null, noticeRevision)
-  useEffect(() => {
-    setOpen(false)
-    setNoticeRevision(value => value + 1)
-  }, [location.key])
-  useEffect(() => {
-    const refresh = () => setNoticeRevision(value => value + 1)
-    window.addEventListener('civictrace-notifications', refresh)
-    return () => window.removeEventListener('civictrace-notifications', refresh)
-  }, [])
+  useEffect(()=>setOpen(false),[location.key])
   if (!user) return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace/>
   const menu = [
     { label: 'Overview', to: '/workspace', icon: LayoutDashboard },
@@ -78,7 +69,7 @@ export function Workspace() {
     const active = location.pathname === path && (location.search ? '?' + search === location.search : !search)
     return <NavLink key={label} to={to} end className={() => active ? 'selected' : ''} aria-current={active ? 'page' : false}><Icon size={18}/>{t(label)}</NavLink>
   })}</nav><button className="side-signout" type="button" onClick={() => { sessionStorage.removeItem('ct-token'); setUser(null); navigate('/login') }}><LogOut size={18}/>{t('Sign out')}</button></aside>
-  {open && <button className="side-shade" aria-label="Close menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="workspace-header"><div><button type="button" className="icon-button menu-button" aria-label="Toggle workspace menu" aria-expanded={open} onClick={() => setOpen(!open)}><Menu size={20}/></button><span>{roleName[user.role]}</span></div><div><Theme/><Link className="icon-button notification-button" to="/workspace/notifications" aria-label={`Notifications, ${data?.unread ?? 0} unread`}><Bell size={19}/>{!!data?.unread && <b>{data.unread}</b>}</Link><Profile key={location.key} user={user}/></div></header><main id="main" className="work-content"><Outlet/></main></div></div>
+  {open && <button className="side-shade" aria-label="Close menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="workspace-header"><div><button type="button" className="icon-button menu-button" aria-label="Toggle workspace menu" aria-expanded={open} onClick={() => setOpen(!open)}><Menu size={20}/></button><span>{roleName[user.role]}</span></div><div><Theme/><Notifications preview/><Profile key={location.key} user={user}/></div></header><main id="main" className="work-content"><Outlet/></main></div></div>
 }
 function Alerts({ items }: { items: Alert[] }) {
   return items.length ? <div className="alert-grid">{items.map(item => <article className="panel block" key={item.title}><p className="eyebrow"><Activity size={16}/> FOR HUMAN REVIEW</p><h3>{item.title}</h3><p><strong>{item.unit === 'ratio' ? percent(item.value) : `${item.value} ${item.unit}`}</strong> observed · {item.unit === 'ratio' ? percent(item.threshold) : item.threshold} threshold · {item.sample} complaints considered</p><p>{item.action}</p></article>)}</div> : <Empty>No rules reached their sample and alert thresholds.</Empty>
@@ -156,19 +147,10 @@ export function Complaints({ tracking = false }: { tracking?: boolean }) {
     <label>Filed through<input type="date" value={params.get('before') ? new Date((Number(params.get('before')) - 86400) * 1000).toISOString().slice(0, 10) : ''} onChange={event => set('before', event.target.value ? String(Date.parse(event.target.value) / 1000 + 86400) : '')}/></label></div>}
     <ErrorText message={error}/>{!data && !error && <Loading/>}{data && <><ComplaintTable rows={data.items}/><div className="pagination"><span>{data.total} complaints · page {data.page}</span><button className="button secondary compact" type="button" disabled={data.page === 1} onClick={() => set('page', String(data.page - 1))}>Previous</button><button className="button secondary compact" type="button" disabled={data.page * data.page_size >= data.total} onClick={() => set('page', String(data.page + 1))}>Next</button></div></>}</section></>
 }
-export function Notifications() {
-  const [revision, setRevision] = useState(0)
-  const [failure, setFailure] = useState('')
-  const { data, error } = useData<Notices>('/notifications', revision)
-  async function mark(id?: number) {
-    try { await api('/notifications' + (id ? `?notification_id=${id}` : ''), { method: 'PATCH' }); setRevision(value => value + 1); window.dispatchEvent(new Event('civictrace-notifications')) }
-    catch (err) { setFailure((err as Error).message) }
-  }
-  return <><div className="work-heading"><div><p className="eyebrow">IN-APP UPDATES</p><h1>Notifications</h1><p>{data?.unread ?? 0} unread</p></div><button type="button" className="button secondary" disabled={!data?.unread} onClick={() => mark()}>Mark all as read</button></div><ErrorText message={error || failure}/>{!data && !error && <Loading/>}{data && <section className="panel block">{data.items.length ? <ul className="notice-list">{data.items.map(item => <li key={item.id}><span className={item.read ? 'read-dot' : 'unread-dot'}/><div><Link to={`/workspace/complaints/${item.complaint_id}`}>{item.message}</Link><small>{date(item.created_at)}</small></div>{!item.read && <button className="button compact secondary" type="button" onClick={() => mark(item.id)}>Mark as read</button>}</li>)}</ul> : <Empty>No notifications yet.</Empty>}</section>}</>
-}
 export function Preferences() {
   const { user, language, changeLanguage } = useContext(AppContext)
-  return <><div className="work-heading"><div><p className="eyebrow">ACCOUNT PREFERENCES</p><h1>Settings</h1></div></div><section className="panel block form-grid"><h2>{user?.name}</h2><p>{user?.email}</p><label>Interface language<select value={language} onChange={event => changeLanguage(event.target.value)}><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label><p>Language preferences apply to the interface. Complaint text stays in the language in which it was submitted.</p></section></>
+  const t=useText()
+  return <><div className="work-heading"><div><p className="eyebrow">ACCOUNT PREFERENCES</p><h1>{t('Settings')}</h1></div></div><section className="panel block form-grid"><h2>{user?.name}</h2><p>{user?.email}</p><label>Interface language<select value={language} onChange={event => changeLanguage(event.target.value)}><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label><p>Language preferences apply to the interface. Complaint text stays in the language in which it was submitted.</p></section><EmailPreferences/></>
 }
 type AdminPayload = { users: User[]; history:(Event & {target_id:number})[]; audit: Event[]; demo: boolean }
 const blankDepartment = { id: 0, name: '', sla_hours: 72, verification_hours: 72, escalation_role: 'supervisor' }

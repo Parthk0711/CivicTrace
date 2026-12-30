@@ -44,7 +44,7 @@ if PRODUCTION and DEMO and os.getenv("ISOLATED_DEMO") != "1":
 if PRODUCTION and os.getenv("EVIDENCE_STORAGE", "database") != "database":
     raise RuntimeError("Hosted evidence must use PostgreSQL storage.")
 
-engine_options = {"pool_pre_ping": True, "hide_parameters": PRODUCTION}
+engine_options = {"pool_pre_ping": True, "hide_parameters": True}
 if not SQLITE:
     engine_options.update(pool_size=2, max_overflow=0, pool_timeout=20, pool_recycle=240,
                           connect_args={"connect_timeout": 10, "prepare_threshold": None})

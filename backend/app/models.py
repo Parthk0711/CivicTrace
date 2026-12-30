@@ -22,6 +22,9 @@ class User(Base):
     email: Mapped[str] = col(String(254), unique=True)
     name: Mapped[str] = col(String(100))
     password: Mapped[str] = col(String(255))
+    session_version: Mapped[int] = col(default=0, server_default="0")
+    verified_at: Mapped[int | None]
+    email_preferences: Mapped[dict | None] = col(JSON)
     role: Mapped[str] = col(String(20), default="citizen")
     department_id: Mapped[int | None] = col(ForeignKey("departments.id"))
 
@@ -90,6 +93,7 @@ class Evidence(Base):
     kind: Mapped[str] = col(String(20))
     sha256: Mapped[str] = col(String(64), index=True)
     phash: Mapped[str] = col(String(16))
+    uploaded_at: Mapped[int | None] = col(default=now)
     media_type: Mapped[str] = col(String(30))
     storage_key: Mapped[str] = col(String(40), unique=True)
     content: Mapped[bytes | None] = col(LargeBinary)
@@ -100,7 +104,9 @@ class Notification(Base):
     __table_args__ = (UniqueConstraint("user_id", "event_key"),)
     id: Mapped[int] = col(primary_key=True)
     user_id: Mapped[int] = col(ForeignKey("users.id"), index=True)
-    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"))
+    complaint_id: Mapped[int | None] = col(ForeignKey("complaints.id"))
+    category: Mapped[str] = col(String(24), default="updates", server_default="updates")
+    tone: Mapped[str] = col(String(12), default="info", server_default="info")
     event_key: Mapped[str] = col(String(100))
     message: Mapped[str] = col(String(300))
     created_at: Mapped[int] = col(default=now)
@@ -143,3 +149,33 @@ class AdminHistory(Base):
     action: Mapped[str] = col(String(40))
     target_id: Mapped[int]
     timestamp: Mapped[int] = col(default=now)
+
+
+class Challenge(Base):
+    __tablename__ = "account_challenges"
+    id: Mapped[str] = col(String(64), primary_key=True)
+    kind: Mapped[str] = col(String(12))
+    email: Mapped[str] = col(String(254), index=True)
+    name: Mapped[str] = col(String(100))
+    password_hash: Mapped[str | None] = col(String(255))
+    digest: Mapped[str] = col(String(64), unique=True)
+    issued: Mapped[int]
+    expires: Mapped[int]
+    attempts: Mapped[int] = col(default=0)
+    used: Mapped[bool] = col(default=False)
+
+
+class Outbox(Base):
+    __tablename__ = "email_outbox"
+    id: Mapped[str] = col(String(36), primary_key=True)
+    event_key: Mapped[str] = col(String(180), unique=True)
+    user_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    kind: Mapped[str] = col(String(40))
+    context: Mapped[dict] = col(JSON)
+    state: Mapped[str] = col(String(16))
+    priority: Mapped[int]
+    attempts: Mapped[int] = col(default=0)
+    due: Mapped[int]
+    created: Mapped[int] = col(default=now)
+    result: Mapped[str | None] = col(String(100))
+    __table_args__ = (Index("ix_mail_due", "state", "due"),)

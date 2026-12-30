@@ -56,14 +56,43 @@ def audit(session, complaint, action, actor=None, reason="", state=None, details
     session.flush()
     return event
 
-def notify(session, complaint, key, message, roles=()):
+def notify(session, complaint, event, message=None, roles=()):
+    from .letters import TITLES
+    from .mail import workflow_mail
+    action = event.action
+    if action == "note":
+        return
     targets = {complaint.citizen_id}
     if complaint.officer_id:
         targets.add(complaint.officer_id)
-    if roles:
-        targets.update(session.scalars(select(User.id).where(User.role.in_(roles))))
-    for user_id in targets:
-        session.add(Notification(user_id=user_id, complaint_id=complaint.id, event_key=key, message=message))
+    review = set(roles)
+    flagged = event.details.get("flagged", False)
+    if action in ("reject", "escalated", "officer_role_changed") or flagged or not complaint.officer_id:
+        review.update(("supervisor", "admin"))
+    if action == "assigned":
+        review.add("admin")
+    if review:
+        targets.update(session.scalars(select(User.id).where(User.role.in_(review))))
+    key = f"audit-{event.id}"
+    category, tone = "updates", "info"
+    if action in ("assigned", "transfer", "reassign"):
+        category = "assignments"
+    if action in ("reject", "resolution", "accept", "close", "reopen"):
+        category, tone = "resolutions", "attention"
+    if action in ("accept", "feedback_submitted", "feedback_edited"):
+        tone = "success"
+    if action in ("escalated", "officer_role_changed", "reject") or flagged:
+        category, tone = "alerts", "urgent"
+    text = message or f"{complaint_code(complaint)} · {TITLES.get(action, action)}"
+    if flagged:
+        text += " · ProofGate review"
+    if not complaint.officer_id:
+        text += " · Assignment required"
+    for uid in targets:
+        session.add(Notification(user_id=uid, complaint_id=complaint.id, event_key=key,
+                                 message=text[:300], category=category, tone=tone))
+    workflow_mail(session, complaint, targets, key, action, event.id, flagged)
+
 
 def staff(session, department_id):
     return session.scalar(select(User.id).where(User.role == "officer", User.department_id == department_id).order_by(User.id))
@@ -85,7 +114,7 @@ def submit(session, user, data, prediction):
     audit(session, complaint, "submitted", user)
     assignment = audit(session, complaint, "assigned", reason="Initial category routing", state="Assigned",
                        details={"department_id": department.id, "officer_id": complaint.officer_id, "deadline": deadline})
-    notify(session, complaint, f"audit-{assignment.id}", f"{complaint_code(complaint)} submitted and assigned to {department.name}.")
+    notify(session, complaint, assignment, f"{complaint_code(complaint)} submitted and assigned to {department.name}.")
     return complaint
 
 def file_data(upload, context=None):
@@ -223,12 +252,14 @@ def transition(session, user, complaint, data, uploads):
         from .vision import screen
         prepared = screen(session, user, session.get(Category, complaint.category_id).name,
                           complaint.title + " " + complaint.description, uploads, before=action == "supplement")
-    if action in ("start", "note", "clarification", "transfer", "resolution", "recategorize"):
+    if action in ("start", "progress", "note", "clarification", "transfer", "resolution", "recategorize"):
         require(user, "officer")
         if state not in ACTIVE:
             raise HTTPException(409, "This complaint is outside the active officer workflow.")
         if complaint.officer_id not in (None, user.id):
             raise HTTPException(403, "Only the assigned officer can update this complaint.")
+        if action == "progress" and complaint.officer_id != user.id:
+            raise HTTPException(403, "Only the assigned officer can publish an update.")
         if action == "start":
             complaint.officer_id = user.id
             next_state = "In Progress"
@@ -254,7 +285,8 @@ def transition(session, user, complaint, data, uploads):
             attempt = Resolution(complaint_id=complaint.id, officer_id=user.id, action=data.work.strip(), remarks=reason)
             session.add(attempt)
             session.flush()
-            evidence(session, complaint, uploads, "after", attempt)
+            submitted = evidence(session, complaint, uploads, "after", attempt)
+            details["flagged"] = any(item.checks["warnings"] for item in submitted)
             details["resolution_id"] = attempt.id
             next_state = "Awaiting Citizen Verification"
         elif not reason:
@@ -316,8 +348,7 @@ def transition(session, user, complaint, data, uploads):
     if uploads and action not in ("resolution", "reject", "supplement"):
         raise HTTPException(422, "This action cannot attach images.")
     event = audit(session, complaint, action, user, reason, next_state, details)
-    roles = ("supervisor",) if action == "reject" else ()
-    notify(session, complaint, f"audit-{event.id}", f"{complaint_code(complaint)} · {next_state} · {action.replace('_', ' ')}", roles)
+    notify(session, complaint, event)
     previous_officer = details.get("previous_officer_id")
     if previous_officer and previous_officer != complaint.officer_id:
         session.add(Notification(user_id=previous_officer, complaint_id=complaint.id,
@@ -342,7 +373,7 @@ def evaluate_deadlines(session):
         event = audit(session, complaint, "escalated", reason="SLA deadline exceeded",
                       details={"deadline": complaint.deadline, "original_deadline": complaint.original_deadline,
                                "effective_time": timestamp + complaint.demo_offset, "review_role": department.escalation_role})
-        notify(session, complaint, f"audit-{event.id}", f"{complaint_code(complaint)} breached its SLA and was escalated.",
+        notify(session, complaint, event, f"{complaint_code(complaint)} breached its SLA and was escalated.",
                (department.escalation_role,))
         escalations += 1
     upcoming = session.scalars(select(Complaint).where(Complaint.state.not_in(CLOSED), Complaint.deadline > timestamp,
@@ -355,7 +386,7 @@ def evaluate_deadlines(session):
             latest[item.complaint_id] = item
     for complaint in dict.fromkeys(upcoming + waiting):
         if complaint in upcoming:
-            enqueue_reminder(session, complaint, f"deadline-{complaint.id}-{complaint.deadline}", "The resolution deadline is within 24 hours.")
+            enqueue_reminder(session, complaint, f"deadline-{complaint.id}-{complaint.deadline}", "The resolution deadline is within 24 hours.", ("supervisor",))
         if complaint in waiting:
             attempt = latest.get(complaint.id)
             if attempt and timestamp >= attempt.submitted_at + 86400:
@@ -378,10 +409,13 @@ def enqueue_reminder(session, complaint, key, message, roles=()):
         recipients.add(complaint.officer_id)
     if roles:
         recipients.update(session.scalars(select(User.id).where(User.role.in_(roles))))
-    session.execute(insert(Notification).values([
+    inserted = session.scalars(insert(Notification).values([
         {"user_id": user_id, "complaint_id": complaint.id, "event_key": key, "message": message,
-         "created_at": now(), "read": False} for user_id in recipients
-    ]).on_conflict_do_nothing(index_elements=["user_id", "event_key"]))
+         "created_at": now(), "read": False, "category": "alerts", "tone": "attention"} for user_id in recipients
+    ]).on_conflict_do_nothing(index_elements=["user_id", "event_key"]).returning(Notification.user_id)).all()
+    if inserted:
+        from .mail import workflow_mail
+        workflow_mail(session, complaint, inserted, key, "verification" if key.startswith("verification") else "reminder")
 
 def distance_km(a, b, c, d):
     x, y = radians(c - a), radians(d - b)
