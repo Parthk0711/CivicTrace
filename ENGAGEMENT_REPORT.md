@@ -40,6 +40,16 @@ The integration uses the [Brevo transactional API](https://developers.brevo.com/
 
 ## Test results
 
+### Publication preflight after 921de82
+
+Do not release 921de82 alone. A local rehearsal with delivery enabled and HTTP mocked showed that the PostgreSQL quota counter advanced, but the previous INSERT rowcount check incorrectly deferred both messages. The follow-up uses the explicit counter returned by the conditional upsert. The PostgreSQL rehearsal passed after the fix, including insert, increment and rejection at the limit. CI now exercises this driver path. All 34 backend tests passed after the fix, including reserved capacity for security messages. The clean frontend archive built and its three tests passed.
+
+With production and both demo flags enabled, OTP disabled and dummy sender credentials, the rehearsal upgraded a populated disposable PostgreSQL 17 database from main at 8832bb5. All original fields compared equal immediately after migration across 24 users, 109 complaints, 144 evidence records including bytes, 36 feedback records, 637 audit events, 90 resolutions, 190 notifications, nine departments and nine categories. Two subsequent bootstraps, cold-start deadline sweeps and a normal deadline read generated zero historical mail, including for a deliberately overdue case. New registration, assignment to an existing citizen's complaint and password recovery reached the fake provider. No .test mailbox received a request.
+
+The actual Render settings, private sender credentials, Neon data, container build and real inbox remain unverified. Save-only environment settings take effect on the next deployment. Enabling delivery allows new activity to trigger real emails immediately. Preserve the production secret, database URL, role passwords and deployment flags. Keep mandatory verification disabled pending a successful authorized inbox check and separate approval.
+
+### Earlier local implementation checks
+
 | Check | Result |
 |---|---|
 | Backend | 33 pytest cases passed on isolated SQLite. Includes all 25 previous cases. |

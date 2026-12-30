@@ -42,6 +42,16 @@ jobs:
         run: |
           python -m app.bootstrap
           python -m app.bootstrap
+          # Exercise the PostgreSQL driver as well as the SQLite pytest suite.
+          # This transaction is rolled back and never contacts a mail provider.
+          EMAIL_DAILY_LIMIT=2 python - <<'PY'
+          from app.db import Session
+          from app.mail import reserve
+          with Session() as session:
+              assert reserve(session, 2)
+              assert reserve(session, 0)
+              assert not reserve(session, 0)
+          PY
           python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID"' EXIT

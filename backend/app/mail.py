@@ -168,8 +168,11 @@ def reserve(session, priority):
     if limit <= 0:
         return False
     stmt = insert(RateLimit).values(key=f"mail:{day}", count=1, expires=(day + 1) * 86400)
-    return session.execute(stmt.on_conflict_do_update(index_elements=["key"],
-        set_={"count": RateLimit.count + 1}, where=RateLimit.count < limit)).rowcount == 1
+    # PostgreSQL's INSERT result can report an unknown rowcount even after a
+    # successful upsert. The conditional update returns nothing only at quota.
+    claimed = stmt.on_conflict_do_update(index_elements=["key"],
+        set_={"count": RateLimit.count + 1}, where=RateLimit.count < limit)
+    return session.scalar(claimed.returning(RateLimit.count)) is not None
 
 
 def dispatch_one():

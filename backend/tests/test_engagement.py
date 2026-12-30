@@ -109,6 +109,17 @@ def test_otp(client, sent, monkeypatch):
     assert verify(re.search(r"Verification code: (\d{6})", sent[-1]["textContent"])[1], row.id).status_code == 400
 
 
+def test_mail_quota_reserves_security_capacity(client, monkeypatch):
+    monkeypatch.setenv("EMAIL_DAILY_LIMIT", "10")
+    with Session() as session:
+        for _ in range(9):
+            assert mail.reserve(session, 2)
+        assert not mail.reserve(session, 1)
+        assert mail.reserve(session, 0)
+        assert not mail.reserve(session, 0)
+        assert not mail.reserve(session, 2)
+
+
 def test_retry_and_limit(client, sent, monkeypatch):
     data, profile = signup(client, "retry")
     monkeypatch.setenv("EMAIL_DAILY_LIMIT", "0")
