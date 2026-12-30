@@ -10,7 +10,7 @@ export default function LocationMap({ latitude, longitude, onPick }: { latitude:
   listener.current = onPick
   useEffect(() => {
     if (!element.current) return
-    const view = L.map(element.current, { scrollWheelZoom: false }).setView([19.076, 72.8777], 12)
+    const view = L.map(element.current, { scrollWheelZoom: false }).setView([18.5204, 73.8567], 12)
     map.current = view
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', maxZoom: 19 }).addTo(view)
     view.on('click', ({ latlng }) => listener.current(Number(latlng.lat.toFixed(6)), Number(latlng.lng.toFixed(6))))

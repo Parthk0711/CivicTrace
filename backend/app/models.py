@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, Index, JSON, Boolean, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column as col
 
 from .db import Base
@@ -52,6 +52,8 @@ class Complaint(Base):
     escalated_at: Mapped[int | None]
     closed_at: Mapped[int | None]
     demo_offset: Mapped[int] = col(default=0)
+    seed_key: Mapped[str | None] = col(String(48))
+    __table_args__ = (Index("uq_complaint_seed", "seed_key", unique=True),)
     synthetic: Mapped[bool] = col(Boolean, default=False)
     prediction: Mapped[dict] = col(JSON, default=dict)
 
@@ -116,3 +118,28 @@ class RateLimit(Base):
     key: Mapped[str] = col(String(100), primary_key=True)
     count: Mapped[int] = col(Integer, default=0)
     expires: Mapped[int] = col(index=True)
+
+
+class Feedback(Base):
+    __tablename__ = "feedback"
+    __table_args__ = (CheckConstraint("rating BETWEEN 1 AND 5", name="rating_range"),)
+    id: Mapped[int] = col(primary_key=True)
+    complaint_id: Mapped[int] = col(ForeignKey("complaints.id"), unique=True)
+    resolution_id: Mapped[int] = col(ForeignKey("resolutions.id"), unique=True)
+    citizen_id: Mapped[int] = col(ForeignKey("users.id"))
+    department_id: Mapped[int] = col(ForeignKey("departments.id"))
+    rating: Mapped[int]
+    dimensions: Mapped[dict] = col(JSON)
+    tags: Mapped[list] = col(JSON)
+    comment: Mapped[str] = col(String(500))
+    created_at: Mapped[int] = col(default=now)
+    updated_at: Mapped[int] = col(default=now)
+
+
+class AdminHistory(Base):
+    __tablename__ = "admin_history"
+    id: Mapped[int] = col(primary_key=True)
+    actor_id: Mapped[int] = col(ForeignKey("users.id"))
+    action: Mapped[str] = col(String(40))
+    target_id: Mapped[int]
+    timestamp: Mapped[int] = col(default=now)

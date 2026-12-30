@@ -34,11 +34,11 @@
     "complete": 12
   },
   "closure_traceability": {
-    "cases": 7,
-    "complete": 7
+    "cases": 46,
+    "complete": 46
   },
   "pattern_threshold_conformance": {
-    "cases": 18,
+    "cases": 25,
     "precision": 1.0,
     "recall": 1.0,
     "f1": 1.0

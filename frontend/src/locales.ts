@@ -1,3 +1,4 @@
+import { messages } from './messages'
 export const translations: Record<string, Record<string, string>> = {
   hi: {
     'Overview': 'अवलोकन', 'Report an Issue': 'समस्या दर्ज करें', 'My Complaints': 'मेरी शिकायतें',
@@ -25,4 +26,11 @@ export const translations: Record<string, Record<string, string>> = {
     'In Progress': 'काम सुरू', 'Awaiting Citizen Verification': 'नागरिक पडताळणी प्रलंबित', 'Citizen Verified': 'नागरिकाने पडताळले',
     'Disputed': 'वादग्रस्त', 'Reopened': 'पुन्हा उघडली', 'Supervisor Closed': 'पर्यवेक्षकाने बंद केली',
   },
+}
+
+translations.en = {}
+for (const [key,mr,hi,en] of messages) {
+  translations.mr[key]=mr
+  translations.hi[key]=hi
+  if (en) translations.en[key]=en
 }

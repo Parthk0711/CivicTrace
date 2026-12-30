@@ -13,6 +13,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
 COPY backend/requirements-runtime.txt ./backend/requirements-runtime.txt
 RUN pip install --no-cache-dir -r backend/requirements-runtime.txt
 COPY backend/ ./backend/
+RUN PYTHONPATH=backend python -c "from app.vision import encoder; encoder()"
 COPY datasets/routing.csv ./datasets/routing.csv
 COPY scripts/start.sh ./scripts/start.sh
 COPY --from=frontend /build/dist ./frontend/dist

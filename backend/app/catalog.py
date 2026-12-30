@@ -2,6 +2,10 @@ from sqlalchemy import select
 
 from .models import Category, Department
 
+LOCALITIES = ("Kothrud", "Shivajinagar", "Aundh", "Baner", "Hadapsar", "Katraj", "Warje",
+              "Koregaon Park", "Viman Nagar", "Yerawada", "Kondhwa", "Deccan", "Bibwewadi",
+              "Dhankawadi", "Sinhagad Road", "Pashan")
+
 CATALOG = [
     ("Potholes and roads", "Road Maintenance", "pothole|broken road|road crater|asphalt|damaged pavement|road surface"),
     ("Garbage and sanitation", "Sanitation", "garbage|trash|rubbish|waste pickup|overflowing bins|litter"),

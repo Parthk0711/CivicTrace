@@ -9,6 +9,18 @@ CivicTrace is an independent grievance accountability prototype from **Team Tech
 - **CivicLens** applies explainable minimum-sample rules to department breaches, dispute rates, evidence reuse, hotspots and repeated handoffs.
 - **Complaint routing** uses a reproducibly trained TF-IDF logistic regression model. Citizens can override the suggested category. Similar reports remain eligible for separate submission.
 
+## Round 2 · Glass Wall GW-3
+
+[Upgrade report and screenshots](UPGRADE_REPORT.md) · [Private deployment, Turnstile and recovery guide](docs/operations.md) · [Read-only inventory](docs/inventory.sql)
+
+Start the [isolated preview](docs/operations.md#local-rehearsal-without-touching-the-original-data) to see 108 Pune-inspired scenarios without changing the existing SQLite database. The ordinary setup below migrates the database selected by the environment. Back it up before an upgrade.
+
+- Photo evidence remains optional. ProofGate blocks unsuitable citizen photos at upload and checks every submitted image again on the server. Use JPEG, PNG or WebP up to 4 MiB, 16 megapixels and 10,000 pixels per side. Choose an image at least 180 pixels on its shorter side and 75,000 pixels in total. Up to four photos are allowed. A failed check requires replacement, removal or a successful retry.
+- The [bundled TinyCLIP model](backend/vision/README.md) compares visual content with civic and unrelated subjects. It cannot certify truth, detect all edits or prove physical work. Officer proposals still allow reuse with visible warnings.
+- Accepting a repair records citizen verification. Optional 1–5 star feedback measures service quality separately. The owner may submit later or edit with a timeline entry. Four- and five-star reviews divided by all reviews give the satisfaction rate. Unrated cases affect response rate only.
+- Human verification defaults to disabled. After Cloudflare setup, enable it with the [managed widget instructions](docs/operations.md#configure-cloudflare-turnstile-after-approval). No frontend rebuild or client secret is required.
+- Existing installations keep their records. To replace older scenarios, review individual complaint IDs and use the [one-time operator procedure](docs/operations.md#one-time-data-replacement). A hosted demo flag alone cannot identify a test submission.
+
 ## Run locally
 
 Install Python 3.12 and Node.js 22. Run commands from the repository root. The default local database is SQLite.
@@ -61,9 +73,9 @@ The local demo password is `CivicTrace2027!`.
 | Supervisor | `supervisor@civictrace.test` |
 | Administrator | `admin@civictrace.test` |
 
-Open [/demo](http://127.0.0.1:8000/demo) for the walkthrough. Use synthetic text and pictures. Submit a pothole, transfer it to Sanitation and back, simulate a breach from the admin account, and reuse the original image in an officer resolution. Reject it as the citizen, reopen it as the supervisor, then propose a second attempt and accept it. Public verification totals and CivicLens alerts reflect the recorded events. Admins can reset synthetic complaint records from **Manage platform**.
+Open [/demo](http://127.0.0.1:8000/demo) for the walkthrough. Use synthetic text and pictures. Submit a pothole, transfer it to Sanitation and back, simulate a breach from the admin account, and reuse the original image in an officer resolution. Reject it as the citizen, reopen it as the supervisor, then propose a second attempt and accept it. Public verification totals and CivicLens alerts reflect the recorded events. Admins can simulate a deadline breach on an open demo case. Bulk removal is restricted to the offline operator procedure.
 
-The demo page includes downloadable, labelled synthetic before and after illustrations.
+The demo page includes downloadable, labelled synthetic before and after illustrations. For the citizen upload, use the exact original illustration, the reserved demo citizen and the roads category. The officer can then reuse the original and submit the repair image on the second attempt.
 
 ## Architecture
 
@@ -90,6 +102,8 @@ erDiagram
   COMPLAINT ||--o{ EVIDENCE_RECORD : contains
   COMPLAINT ||--o{ RESOLUTION : attempts
   RESOLUTION ||--o{ EVIDENCE_RECORD : supports
+  RESOLUTION ||--o| FEEDBACK : receives
+  USER ||--o{ FEEDBACK : writes
   COMPLAINT ||--o{ COMPLAINT_SUPPORT : attracts
   USER ||--o{ COMPLAINT_SUPPORT : records
 ```
@@ -111,7 +125,7 @@ stateDiagram-v2
   AwaitingVerification --> SupervisorClosed: Verification window expires
 ```
 
-Escalation is recorded separately from workflow state. Audit records preserve prior and next states, actor role, timestamp, reasons and ownership changes. Application routes only append complaint audit events. A synthetic reset deletes synthetic records as a group. The audit log has no cryptographic immutability guarantee.
+Escalation is recorded separately from workflow state. Audit records preserve prior and next states, actor role, timestamp, reasons and ownership changes. Application routes only append complaint audit events. Only an approved offline maintenance plan can replace selected demonstration records. The audit log has no cryptographic immutability guarantee.
 
 ## Tests and evaluation
 
@@ -130,6 +144,8 @@ For Playwright, seed an isolated demonstration database and start the built app 
 ## Free cloud deployment for INCURSION 2027
 
 The hosted hackathon demo uses one Render Free Docker web service and one external Neon Free PostgreSQL project. React and FastAPI share the same HTTPS origin under Render's free `onrender.com` domain. Credentials, complaints, audit history, notifications and image bytes are persisted in Neon; the container's filesystem is disposable. Keep both accounts on their free plans and within their usage limits to target ₹0.
+
+For the existing installation, keep the current service, Neon project and four generated role passwords. Follow the [release checklist](docs/operations.md#release-and-rollback) after approval. Sections 1–3 below describe a new installation only.
 
 ### 1. Prepare GitHub
 
@@ -217,15 +233,15 @@ Official references are [Render Free](https://render.com/docs/free), [Render pri
 
 ### Local deployment verification
 
-The hosted configuration was exercised on an isolated PostgreSQL 17 instance using TLS and separate role passwords. The migration and seed ran twice, both Playwright tests passed, the application recovered after a database connection was terminated, and a 16-megapixel ProofGate upload survived an application restart. A deliberately overdue synthetic complaint generated one escalation after restart and none on subsequent requests. The Windows application process peaked at 279.1 MiB of working-set memory in the image stress test. Actual Render container memory usage and Neon availability remain to be checked on the hosted service.
+Round 2 verification used disposable SQLite and TLS PostgreSQL 17 databases. See the [test results, memory measurements and limits](UPGRADE_REPORT.md). Actual Render container memory and live Neon behavior require a separately approved release.
 
 ## Prototype limits and roadmap
 
-- Public aggregates use a minimum group of three. Published ward names come from a bounded list. A production rollout needs a jurisdiction-maintained ward catalog and stronger disclosure controls for overlapping time and category filters.
+- Public aggregates use a minimum group of three. Published localities come from a bounded list. The Pune examples are neighbourhood labels with no official ward designation. A production rollout needs a jurisdiction-maintained ward catalog and stronger disclosure controls for overlapping time and category filters.
 - Evidence checks can surface reuse and inconsistent timestamps. They cannot establish whether a repair occurred. Image similarity and text matching use bounded prototype heuristics.
 - Duplicate matching uses text, category, recency and optional coordinates or matching ward. Citizens can support a related complaint, but support does not grant access to private details or provide a subscription feed.
 - Some workflow records are represented as structured audit events or related resolution fields. CivicLens alerts are recalculated from current records. A larger deployment would benefit from stored review dispositions, indexed similarity search and a retention policy.
-- Evidence processing uses Pillow and ImageHash. Routing and the evaluation use scikit-learn and NumPy-backed operations. OpenCV and Pandas are not dependencies.
+- Evidence processing uses Pillow, ImageHash and CPU ONNX Runtime. Routing and the evaluation use scikit-learn and NumPy-backed operations. OpenCV and Pandas are not dependencies.
 - The escalation policy routes to supervisors or admins. Multi-tier chains, per-category SLA exceptions, email, SMS and voice input are outside this build.
-- Hindi and Marathi cover common citizen labels, statuses and verification actions. User-submitted descriptions are shown as written. Automated accessibility checks cover selected mobile navigation paths.
-- Test fixtures and model training data are synthetic. Evaluation figures describe this corpus only. Deployments handling real complaints require operational privacy controls, audit retention and independently labelled evaluation data.
+- Hindi and Marathi cover key citizen labels, status and verification actions, authentication, new photo validation messages and feedback. Some older workspace and staff copy remains English. User-submitted descriptions are shown as written. Automated accessibility checks cover selected mobile navigation paths.
+- Complaint scenarios and routing training data are synthetic. Image validation also uses credited public-domain test photos and a pretrained visual model. Evaluation figures describe this corpus only. Deployments handling real complaints require operational privacy controls, audit retention and independently labelled evaluation data.

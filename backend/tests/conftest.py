@@ -8,6 +8,7 @@ os.environ["DATABASE_URL"] = "sqlite:///" + (Path(FOLDER.name) / "test.db").as_p
 os.environ["DEMO_MODE"] = "1"
 os.environ["DEMO_PASSWORD"] = "CivicTrace2027!"
 os.environ["APP_ENV"] = "test"
+os.environ["TURNSTILE_ENABLED"] = "0"
 os.environ["DISABLE_CLOCK"] = "1"
 os.environ["EVIDENCE_STORAGE"] = "database"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,3 +28,12 @@ def client():
     with TestClient(app) as test_client:
         yield test_client
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def isolate_limits(client):
+    from app.models import RateLimit
+    from sqlalchemy import delete
+    with Session() as session:
+        session.execute(delete(RateLimit))
+        session.commit()

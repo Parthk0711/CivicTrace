@@ -7,9 +7,11 @@ from sqlalchemy.orm import defer
 
 from .models import Audit, Category, Complaint, Department, Evidence, Resolution, now
 from .workflow import CLOSED
+from .reviews import satisfaction
+from .catalog import LOCALITIES
 
 MINIMUM = 3
-PUBLIC_WARDS = {"Lake Ward", "Garden Ward", *(f"Ward {number}" for number in range(1, 251))}
+PUBLIC_WARDS = {*LOCALITIES, "Lake Ward", "Garden Ward", *(f"Ward {number}" for number in range(1, 251))}
 
 def public_summary(session, filters):
     query = select(Complaint)
@@ -42,6 +44,7 @@ def public_summary(session, filters):
                             "verification_rate": verified / len(group), "sla_sample": len(measured),
                             "sla_compliance": on_time / len(measured) if measured else None})
     return {
+        "satisfaction": satisfaction(session, rows, departments, MINIMUM),
         "total": len(rows), "open": sum(row.state not in CLOSED for row in rows),
         "verified": counts["Citizen Verified"], "supervisor_closed": counts["Supervisor Closed"],
         "overdue": sum(row.state not in CLOSED and row.deadline <= now() + row.demo_offset for row in rows),
@@ -97,7 +100,7 @@ def civic_lens(session, rows):
     reuse = {row.complaint_id for row in photos if "Possible cross-complaint image reuse." in row.checks["warnings"]}
     flag("Repeated resolution evidence", len(reuse), len({row.complaint_id for row in photos}), 1,
          "Compare the flagged uploads alongside their timestamps.", "complaints")
-    for column, labels, title in (("category_id", category_names, "Recurring category"), ("ward", {}, "Ward hotspot")):
+    for column, labels, title in (("category_id", category_names, "Recurring category"), ("ward", {}, "Locality hotspot")):
         for value, number in Counter(getattr(row, column) for row in rows).items():
             flag(f"{title} · {labels.get(value, value)}", number, len(rows), MINIMUM,
                  "Review the underlying complaints for a common cause.", "complaints")

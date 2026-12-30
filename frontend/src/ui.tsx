@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { ArrowDownRight, CheckCircle2, CircleAlert, Inbox, Moon, Sun } from 'lucide-react'
+import { ArrowDownRight, CheckCircle2, CircleAlert, Inbox, Moon, Phone, Sun } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api, date, remaining, type Complaint, type User } from './api'
 import { translations } from './locales'
@@ -23,6 +23,13 @@ export function useData<T>(path: string | null, revision = 0) {
     return () => request.abort()
   }, [path, revision])
   return { data, error }
+}
+export function PmcHelpline() {
+  const t = useText()
+  const number = '1800 1030 222'
+  return <a className="pmc-helpline" href={'tel:' + number.replaceAll(' ', '')}>
+    <Phone size={15} aria-hidden="true"/>{t('PMC CARE toll-free')} <bdi>{number}</bdi>
+  </a>
 }
 export function Brand() {
   return <Link className="brand" to="/"><img src="/logo.svg" width="36" height="36" alt="" /><span>Civic<span>Trace</span></span></Link>

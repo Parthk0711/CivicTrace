@@ -16,6 +16,10 @@ from .analytics import civic_lens, public_summary
 from .auth import Credentials, Registration, current_user, limited, login, profile, register, require
 from .db import DEMO, PRODUCTION, ROOT, Session, database
 from .ml import predict
+from .vision import screen
+from . import turnstile
+from .reviews import Review, own_review, save_review, satisfaction
+from .models import Feedback, AdminHistory
 from .models import Audit, Category, Complaint, Department, Evidence, Notification, RateLimit, Resolution, Support, User, now
 from .schemas import Action, CategoryInput, DepartmentInput, RoleInput, Submission, Suggestion
 from .workflow import (CLOSED, audit, complaint_code, duplicates, evaluate_deadlines, evidence, lookup,
@@ -119,14 +123,21 @@ def health(session=Depends(database)):
     session.execute(text("SELECT 1"))
     return {"status": "ok", "demo": DEMO}
 
+@app.get("/api/config")
+def config():
+    return turnstile.public_settings()
+
+
 @app.post("/api/register", status_code=201)
 def create_account(data: Registration, request: Request, session=Depends(database)):
     limited(session, request, "register", 10, 900)
+    turnstile.verify(session, data.turnstile_token, "register")
     return register(session, data)
 
 @app.post("/api/login")
 def sign_in(data: Credentials, request: Request, session=Depends(database)):
     limited(session, request, "login", 30, 900)
+    turnstile.verify(session, data.turnstile_token, "login")
     return login(session, data)
 
 @app.get("/api/me")
@@ -157,12 +168,55 @@ def suggest(data: Suggestion, user=Depends(current_user), session=Depends(databa
             "department": department.name if department else None, "deadline": now() + department.sla_hours * 3600 if department else None,
             "matches": duplicates(session, data)}
 
+def complaint_views(session, rows):
+    # Avoid three remote database lookups per case on a hosted dashboard.
+    if not rows:
+        return []
+    departments = dict(session.execute(select(Department.id, Department.name)).all())
+    categories = dict(session.execute(select(Category.id, Category.name)).all())
+    officers = dict(session.execute(select(User.id, User.name).where(
+        User.id.in_({r.officer_id for r in rows if r.officer_id}))).all())
+    timestamp = now()
+    return [{**serialize(row, ("citizen_id", "demo_offset", "seed_key")), "reference": complaint_code(row),
+             "department": departments[row.department_id], "category": categories[row.category_id],
+             "officer": officers.get(row.officer_id), "server_time": timestamp + row.demo_offset,
+             "overdue": row.state not in CLOSED and timestamp + row.demo_offset >= row.deadline}
+            for row in rows]
+
+
 def complaint_view(session, row):
-    officer = session.get(User, row.officer_id) if row.officer_id else None
-    return {**serialize(row, ("citizen_id", "demo_offset")), "reference": complaint_code(row),
-            "department": session.get(Department, row.department_id).name,
-            "category": session.get(Category, row.category_id).name, "officer": officer.name if officer else None,
-            "server_time": now() + row.demo_offset, "overdue": row.state not in CLOSED and now() + row.demo_offset >= row.deadline}
+    return complaint_views(session, [row])[0]
+
+
+def validate_photos(session, user, data, photos):
+    category = session.get(Category, data.category_id)
+    if not category:
+        raise HTTPException(422, "Choose a valid category.")
+    return screen(session, user, category.name, f"{data.title} {data.description}", photos)
+
+
+@app.post("/api/validate-photo")
+def validate_photo(request: Request, payload: str = Form(...), photo: UploadFile = File(...),
+                   previous: list[UploadFile] = File(default=[]), dispute: bool = Form(False),
+                   session=Depends(database), user=Depends(current_user)):
+    require(user, "citizen")
+    limited(session, request, f"photo-{user.id}", 100, 900)
+    data = Suggestion.model_validate_json(payload)
+    category = session.get(Category, data.category_id) if data.category_id else None
+    if not category:
+        raise HTTPException(422, "Choose a valid category.")
+    if len(previous) > 3:
+        raise HTTPException(422, "TOO_MANY_IMAGES")
+    current = screen(session, user, category.name, data.text, [photo], before=not dispute)[0]
+    if previous:
+        from .workflow import file_data
+        from .vision import similar
+        for other in previous:
+            prior = file_data(other)
+            if prior[2] == current[2] or similar(prior[3], current[3]):
+                raise HTTPException(422, "REJECTED_REUSE")
+    return {"status": "ACCEPTED"}
+
 
 @app.post("/api/complaints", status_code=201)
 def create_complaint(request: Request, payload: str = Form(...), photos: list[UploadFile] = File(default=[]),
@@ -170,9 +224,11 @@ def create_complaint(request: Request, payload: str = Form(...), photos: list[Up
     require(user, "citizen")
     limited(session, request, f"submit-{user.id}", 20, 3600)
     data = Submission.model_validate_json(payload)
+    turnstile.verify(session, data.turnstile_token, "complaint")
+    prepared = validate_photos(session, user, data, photos)
     prediction = predict(f"{data.title} {data.description}")
-    row = submit(session, user, data.model_dump(), prediction)
-    evidence(session, row, photos, "before")
+    row = submit(session, user, data.model_dump(exclude={"turnstile_token"}), prediction)
+    evidence(session, row, photos, "before", prepared=prepared)
     session.commit()
     return complaint_view(session, row)
 
@@ -200,20 +256,35 @@ def complaints(q: str = "", state: str = "", category_id: int | None = None, war
     if queue == "overdue":
         query = query.where(Complaint.deadline <= now() + Complaint.demo_offset, Complaint.state.not_in(CLOSED))
     total = session.scalar(select(func.count()).select_from(query.subquery()))
-    ordering = Complaint.deadline.asc() if sort == "deadline" else Complaint.id.desc()
+    ordering = Complaint.deadline.asc() if sort == "deadline" else Complaint.created_at.desc()
     page = max(1, min(page, 10000))
     rows = session.scalars(query.order_by(ordering, Complaint.id.desc()).offset((page - 1) * 12).limit(12)).all()
-    return {"items": [complaint_view(session, item) for item in rows], "total": total, "page": page, "page_size": 12}
+    return {"items": complaint_views(session, rows), "total": total, "page": page, "page_size": 12}
 
 @app.get("/api/dashboard")
 def dashboard(session=Depends(database), user=Depends(current_user)):
     evaluate_deadlines(session)
-    rows = session.scalars(select(Complaint).where(scope(user)).order_by(Complaint.id.desc())).all()
-    views = [complaint_view(session, row) for row in rows]
+    rows = session.scalars(select(Complaint).where(scope(user)).order_by(Complaint.created_at.desc(), Complaint.id.desc())).all()
+    views = complaint_views(session, rows)
     states = {name: sum(row.state == name for row in rows) for name in sorted({row.state for row in rows})}
     closed = [row for row in rows if row.closed_at]
     active = [row for row in views if row["state"] not in CLOSED]
-    return {"total": len(views), "states": states, "overdue": sum(row["overdue"] for row in views),
+    own = user.role == "citizen"
+    ratings = dict(session.execute(select(Feedback.complaint_id, Feedback.rating).where(
+        Feedback.citizen_id == user.id)).all()) if own else {}
+    verified = [r for r in views if own and r["state"] == "Citizen Verified"]
+    mine = [r for r in active if user.role != "officer" or r["officer_id"] == user.id]
+    def order(r):
+        return (r["state"] != "Disputed", not r["overdue"], r["priority"] != "Urgent", r["deadline"])
+    activity = session.execute(select(Audit.timestamp, Audit.complaint_id, Audit.state, Audit.action)
+                               .join(Complaint, Complaint.id == Audit.complaint_id).where(scope(user))
+                               .order_by(Audit.timestamp.desc(), Audit.id.desc()).limit(6)).mappings().all()
+    return {"activity": activity, "satisfaction": None if own else satisfaction(session, rows, dict(session.execute(
+                select(Department.id, Department.name)).all())),
+            "workload": len(mine), "priority_cases": sorted(mine, key=order)[:4],
+            "awaiting_feedback": [r for r in verified if r["id"] not in ratings],
+            "reviewed": [dict(r, rating=ratings[r["id"]]) for r in verified if r["id"] in ratings],
+            "total": len(views), "states": states, "overdue": sum(row["overdue"] for row in views),
             "escalated": sum(row["escalated_at"] is not None for row in active),
             "recent": views[:5], "upcoming": sorted((row for row in active if not row["overdue"]), key=lambda row: row["deadline"])[:5],
             "pending": [row for row in views if row["state"] == "Awaiting Citizen Verification"][:5],
@@ -225,7 +296,7 @@ def dashboard(session=Depends(database), user=Depends(current_user)):
 def review_overview(session=Depends(database), user=Depends(current_user)):
     require(user, "supervisor")
     evaluate_deadlines(session)
-    rows = session.scalars(select(Complaint).order_by(Complaint.id.desc())).all()
+    rows = session.scalars(select(Complaint).order_by(Complaint.created_at.desc(), Complaint.id.desc())).all()
     evidence_rows = session.scalars(select(Evidence).options(defer(Evidence.content)).where(Evidence.kind == "after"))
     flagged = {item.complaint_id for item in evidence_rows if item.checks["warnings"]}
     open_rows = [row for row in rows if row.state not in CLOSED]
@@ -236,21 +307,28 @@ def review_overview(session=Depends(database), user=Depends(current_user)):
     decisions = session.scalars(select(Audit).where(Audit.actor_role == "supervisor",
                                                     Audit.action.in_(("reopen", "close", "reassign", "deadline")))
                                 .order_by(Audit.id.desc()).limit(30))
-    return {"flagged": [complaint_view(session, row) for row in open_rows if row.id in flagged][:30],
+    return {"flagged": complaint_views(session, [row for row in open_rows if row.id in flagged][:30]),
             "workload": workload, "decisions": [serialize(item) for item in decisions],
-            "reopened": [complaint_view(session, row) for row in rows if row.state == "Reopened"][:30]}
+            "reopened": complaint_views(session, [row for row in rows if row.state == "Reopened"][:30])}
 
 @app.get("/api/complaints/{complaint_id}")
 def complaint_detail(complaint_id: int, session=Depends(database), user=Depends(current_user)):
     evaluate_deadlines(session)
     row = lookup(session, user, complaint_id)
-    return {**complaint_view(session, row),
+    review = own_review(session, row.id) if user.role == "citizen" else None
+    return {**complaint_view(session, row), "feedback": serialize(review) if review and review.citizen_id == user.id else None,
             "timeline": [serialize(event) for event in session.scalars(select(Audit).where(Audit.complaint_id == row.id).order_by(Audit.id))],
             "resolutions": [serialize(item) for item in session.scalars(select(Resolution).where(Resolution.complaint_id == row.id).order_by(Resolution.id))],
             "evidence": [serialize(item, ("content", "storage_key", "sha256", "phash")) for item in session.scalars(
                 select(Evidence).options(defer(Evidence.content)).where(Evidence.complaint_id == row.id).order_by(Evidence.id))],
             "eligible_officers": [dict(id=item.id, name=item.name) for item in session.scalars(select(User).where(
                 User.role == "officer", User.department_id == row.department_id))] if user.role == "supervisor" else []}
+
+@app.post("/api/complaints/{complaint_id}/feedback", status_code=201)
+@app.patch("/api/complaints/{complaint_id}/feedback")
+def feedback(complaint_id: int, data: Review, request: Request, session=Depends(database), user=Depends(current_user)):
+    return save_review(session, user, complaint_id, data, request.method == "PATCH")
+
 
 @app.post("/api/complaints/{complaint_id}/actions")
 def complaint_action(complaint_id: int, payload: str = Form(...), photos: list[UploadFile] = File(default=[]),
@@ -303,8 +381,9 @@ def read_notifications(notification_id: int | None = None, session=Depends(datab
 @app.get("/api/admin")
 def admin_overview(session=Depends(database), user=Depends(current_user)):
     require(user, "admin")
-    return {"users": [profile(row) for row in session.scalars(select(User).order_by(User.id).limit(250))],
-            "audit": [serialize(item) for item in session.scalars(select(Audit).order_by(Audit.id.desc()).limit(100))],
+    return {"history": [serialize(x) for x in session.scalars(select(AdminHistory).order_by(AdminHistory.id.desc()).limit(50))],
+            "users": [profile(row) for row in session.scalars(select(User).order_by(User.id).limit(250))],
+            "audit": [serialize(item) for item in session.scalars(select(Audit).order_by(Audit.timestamp.desc(), Audit.id.desc()).limit(100))],
             "demo": DEMO}
 
 @app.put("/api/admin/departments/{item_id}")
@@ -316,6 +395,8 @@ def save_department(item_id: int, data: DepartmentInput, session=Depends(databas
     for key, value in data.model_dump().items():
         setattr(item, key, value)
     session.add(item)
+    session.flush()
+    session.add(AdminHistory(actor_id=user.id, action="Department policy saved", target_id=item.id))
     session.commit()
     return serialize(item)
 
@@ -331,6 +412,8 @@ def save_category(item_id: int, data: CategoryInput, session=Depends(database), 
             raise HTTPException(422, "The guided demo requires the seeded categories and their routing.")
     item.name, item.department_id = data.name, data.department_id
     session.add(item)
+    session.flush()
+    session.add(AdminHistory(actor_id=user.id, action="Category saved", target_id=item.id))
     session.commit()
     return serialize(item)
 
@@ -353,6 +436,7 @@ def change_role(item_id: int, data: RoleInput, session=Depends(database), user=D
             audit(session, complaint, "officer_role_changed", user, "Officer permissions changed",
                   details={"previous_officer_id": target.id, "department_id": complaint.department_id})
     target.role, target.department_id = data.role, new_department
+    session.add(AdminHistory(actor_id=user.id, action="Role or department changed", target_id=target.id))
     session.commit()
     return profile(target)
 
@@ -375,9 +459,7 @@ def demo_reset(session=Depends(database), user=Depends(current_user)):
     require(user, "admin")
     if not DEMO:
         raise HTTPException(404, "Demo mode disabled.")
-    from .seed import reset
-    reset(session)
-    return {"reset": True}
+    raise HTTPException(409, "Use the audited, ID-based offline demo maintenance command.")
 
 @app.get("/api/demo/illustrations/{variant}")
 def demo_illustration(variant: str):

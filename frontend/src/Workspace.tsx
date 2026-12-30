@@ -1,17 +1,48 @@
 import { useContext, useEffect, useState, type FormEvent } from 'react'
-import { Activity, ArrowRight, Bell, ChartNoAxesCombined, ClipboardList, Clock3, FilePlus2, LayoutDashboard, LogOut, Menu, Search, Settings, ShieldCheck, Users } from 'lucide-react'
+import { Activity, ArrowRight, Bell, ChartNoAxesCombined, ClipboardList, Clock3, FilePlus2, LayoutDashboard, LogOut, Menu, Search, Settings, ShieldCheck, Users, X } from 'lucide-react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, date, percent, states, type Alert, type Catalog, type Complaint, type Dashboard, type Department, type Event, type Notice, type User } from './api'
-import { AppContext, Brand, ComplaintTable, Empty, ErrorText, Loading, Metrics, Theme, useData, useText } from './ui'
+import { Satisfaction } from "./Feedback"
+import { AppContext, Badge, Clock, Brand, ComplaintTable, Empty, ErrorText, Loading, Metrics, PmcHelpline, Theme, useData, useText } from './ui'
 
 type Notices = { unread: number; items: Notice[] }
 const roleName = { citizen: 'Citizen Workspace', officer: 'Department Operations', supervisor: 'Supervisor Review', admin: 'Administration' }
+function Profile({ user }: { user: User }) {
+  const t = useText()
+  const roles = { citizen: 'Citizen', officer: 'Officer', supervisor: 'Supervisor', admin: 'Administrator' }
+  const initials = user.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('')
+  const { data } = useData<Catalog>(user.department_id == null ? null : '/catalog')
+  const department = data?.departments.find(item => item.id === user.department_id)
+  return <>
+    <button type="button" className="avatar" popoverTarget="profile" aria-label={t('My profile')} title={t('My profile')}>{initials}</button>
+    <section popover="auto" id="profile" className="profile-card" aria-labelledby="profile-title">
+      <div className="profile-title">
+        <h2 id="profile-title">{t('My profile')}</h2>
+        <button type="button" className="icon-button" popoverTarget="profile" popoverTargetAction="hide" aria-label={t('Close')}><X size={17}/></button>
+      </div>
+      <dl>
+        <dt>{t('Full name')}</dt><dd dir="auto">{user.name}</dd>
+        <dt>{t('Registered email')}</dt><dd>{user.email}</dd>
+        <dt>{t('Role')}</dt><dd>{t(roles[user.role])}</dd>
+        {department && <><dt>{t('Department')}</dt><dd>{t(department.name)}</dd></>}
+      </dl>
+      <Link to="/workspace/settings"><Settings size={16}/>{t('Settings')}</Link>
+      <PmcHelpline/>
+    </section>
+  </>
+}
+
 export function Workspace() {
   const { user, setUser } = useContext(AppContext)
   const location = useLocation()
   const navigate = useNavigate()
   const t = useText()
   const [open, setOpen] = useState(false)
+  useEffect(()=>{
+    const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false)}
+    window.addEventListener('keydown',close)
+    return ()=>window.removeEventListener('keydown',close)
+  },[])
   const [noticeRevision, setNoticeRevision] = useState(0)
   const { data } = useData<Notices>(user ? '/notifications' : null, noticeRevision)
   useEffect(() => {
@@ -23,7 +54,7 @@ export function Workspace() {
     window.addEventListener('civictrace-notifications', refresh)
     return () => window.removeEventListener('civictrace-notifications', refresh)
   }, [])
-  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace/>
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace/>
   const menu = [
     { label: 'Overview', to: '/workspace', icon: LayoutDashboard },
     ...(user.role === 'citizen' ? [
@@ -37,7 +68,7 @@ export function Workspace() {
       { label: 'Disputed resolutions', to: '/workspace/complaints?state=Disputed', icon: ShieldCheck },
       { label: 'CivicLens', to: '/workspace/lens', icon: ChartNoAxesCombined },
     ] : []),
-    ...(user.role === 'admin' ? [{ label: 'Manage platform', to: '/workspace/admin', icon: Users }] : []),
+    ...(user.role === 'admin' ? [{ label:'CivicLens', to:'/workspace/lens', icon:ChartNoAxesCombined }, { label: 'Manage platform', to: '/workspace/admin', icon: Users }] : []),
     { label: 'Notifications', to: '/workspace/notifications', icon: Bell },
     { label: 'Public Dashboard', to: '/transparency', icon: Activity },
     { label: 'Settings', to: '/workspace/settings', icon: Settings },
@@ -47,23 +78,42 @@ export function Workspace() {
     const active = location.pathname === path && (location.search ? '?' + search === location.search : !search)
     return <NavLink key={label} to={to} end className={() => active ? 'selected' : ''} aria-current={active ? 'page' : false}><Icon size={18}/>{t(label)}</NavLink>
   })}</nav><button className="side-signout" type="button" onClick={() => { sessionStorage.removeItem('ct-token'); setUser(null); navigate('/login') }}><LogOut size={18}/>{t('Sign out')}</button></aside>
-  <div className="workspace"><header className="workspace-header"><div><button type="button" className="icon-button menu-button" aria-label="Toggle workspace menu" aria-expanded={open} onClick={() => setOpen(!open)}><Menu size={20}/></button><span>{roleName[user.role]}</span></div><div><Theme/><Link className="icon-button notification-button" to="/workspace/notifications" aria-label={`Notifications, ${data?.unread ?? 0} unread`}><Bell size={19}/>{!!data?.unread && <b>{data.unread}</b>}</Link><span className="avatar" title={user.name}>{user.name.split(' ').slice(0, 2).map(word => word[0]).join('')}</span></div></header><main id="main" className="work-content"><Outlet/></main></div></div>
+  {open && <button className="side-shade" aria-label="Close menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="workspace-header"><div><button type="button" className="icon-button menu-button" aria-label="Toggle workspace menu" aria-expanded={open} onClick={() => setOpen(!open)}><Menu size={20}/></button><span>{roleName[user.role]}</span></div><div><Theme/><Link className="icon-button notification-button" to="/workspace/notifications" aria-label={`Notifications, ${data?.unread ?? 0} unread`}><Bell size={19}/>{!!data?.unread && <b>{data.unread}</b>}</Link><Profile key={location.key} user={user}/></div></header><main id="main" className="work-content"><Outlet/></main></div></div>
 }
 function Alerts({ items }: { items: Alert[] }) {
   return items.length ? <div className="alert-grid">{items.map(item => <article className="panel block" key={item.title}><p className="eyebrow"><Activity size={16}/> FOR HUMAN REVIEW</p><h3>{item.title}</h3><p><strong>{item.unit === 'ratio' ? percent(item.value) : `${item.value} ${item.unit}`}</strong> observed · {item.unit === 'ratio' ? percent(item.threshold) : item.threshold} threshold · {item.sample} complaints considered</p><p>{item.action}</p></article>)}</div> : <Empty>No rules reached their sample and alert thresholds.</Empty>
 }
 export function Overview({ lens = false }: { lens?: boolean }) {
   const { user } = useContext(AppContext)
+  const t = useText()
   const { data, error } = useData<Dashboard>('/dashboard')
   if (lens && user?.role !== 'supervisor' && user?.role !== 'admin') return <Navigate to="/workspace" replace/>
   return <><div className="work-heading"><div><p className="eyebrow">{lens ? 'CIVICLENS' : 'ACCOUNTABILITY WORKSPACE'}</p><h1>{lens ? 'Patterns for supervisory review' : `Welcome, ${user?.name.split(' ')[0] || 'there'}.`}</h1><p>{lens ? 'Review threshold-based indicators and inspect the underlying complaint queue.' : 'Follow complaints, upcoming deadlines and verification decisions.'}</p></div>{user?.role === 'citizen' && <Link to="/workspace/report" className="button primary"><FilePlus2 size={19}/>Report an Issue</Link>}</div>
     <ErrorText message={error}/>{!data && !error && <Loading/>}
-    {data && (lens ? <><Alerts items={data.alerts}/><Link className="button secondary section-link" to="/transparency">Compare departmental performance<ArrowRight size={16}/></Link></> : <>
+    {data && (lens ? <><Satisfaction data={data.satisfaction}/><Alerts items={data.alerts}/><Link className="button secondary section-link" to="/transparency">Compare departmental performance<ArrowRight size={16}/></Link></> : <>
       <Metrics items={[{ label: 'Total complaints', value: data.total, icon: <ClipboardList size={19}/> }, { label: 'In progress', value: data.states['In Progress'] || 0, icon: <Activity size={19}/> }, { label: 'Awaiting verification', value: data.states['Awaiting Citizen Verification'] || 0, icon: <ShieldCheck size={19}/> }, { label: 'Citizen verified', value: data.states['Citizen Verified'] || 0, icon: <ShieldCheck size={19}/> }, { label: 'Overdue', value: data.overdue, icon: <Clock3 size={19}/> }, ...(user?.role !== 'citizen' ? [{ label: 'Escalated', value: data.escalated }, { label: 'Disputed', value: data.states['Disputed'] || 0 }, { label: 'Average resolution time', value: data.average_resolution_hours == null ? '—' : `${data.average_resolution_hours}h` }, { label: 'Verified share of closures', value: percent(data.verified_rate) }] : [])]}/>
+      <div className="priority-header"><h2>{user?.role==='citizen' ? t('Active complaints') : user?.role==='officer' ? 'My assignments · '+data.workload : 'Priority decisions'}</h2>
+        <Link to="/workspace/complaints">{t('Search and filter')} →</Link></div>
+      {data.priority_cases.length ? <div className="case-grid">{data.priority_cases.map(r=><Link key={r.id} className="case-tile" to={'/workspace/complaints/'+r.id}>
+        <small>{r.reference} · {r.ward}</small><h3>{r.title}</h3><Badge state={r.state}/><Clock row={r}/>
+      </Link>)}</div> : <Empty>{t('No active complaints.')}</Empty>}
+      {user?.role==='officer' && <div className="action-buttons">
+        <Link className="button secondary" to="/workspace/complaints?queue=overdue">Overdue · {data.overdue}</Link>
+        <Link className="button secondary" to="/workspace/complaints?state=Reopened">Reopened · {data.states.Reopened||0}</Link>
+        <Link className="button secondary" to="/workspace/complaints?priority=Urgent">Urgent cases</Link></div>}
+      {user?.role==='citizen' ? <div className="dashboard-grid">{[data.awaiting_feedback,data.reviewed].map((rows,i)=>
+        <section className="panel block" key={i}><h2>{t(i?'Submitted reviews':'Feedback pending')}</h2>
+          {rows.length ? <ul className="simple-list">{rows.map(r=><li key={r.id}><Link to={'/workspace/complaints/'+r.id}>{r.title}<small>{'rating' in r ? '★ '+r.rating+'/5' : t('Rate the service')}</small></Link></li>)}</ul>:<Empty>{t(i?'No reviews yet.':'No pending feedback.')}</Empty>}
+        </section>)}</div> : <Satisfaction data={data.satisfaction}/>}
       <section className="panel block"><div className="panel-title"><h2>Recent complaints</h2><Link to="/workspace/complaints">View all <ArrowRight size={16}/></Link></div><ComplaintTable rows={data.recent}/></section>
       <div className="dashboard-grid"><section className="panel block"><h2>Status distribution</h2>{Object.keys(data.states).length > 0 ? <ul className="distribution">{Object.entries(data.states).map(([name, count]) => <li key={name}><div><span>{name}</span><b>{count}</b></div><i><b style={{ width: `${count / data.total * 100}%` }}/></i></li>)}</ul> : <Empty>Statuses appear after the first complaint.</Empty>}</section>
       <section className="panel block"><h2>Upcoming deadlines</h2>{data.upcoming.length ? <ul className="simple-list">{data.upcoming.map(row => <li key={row.id}><Link to={`/workspace/complaints/${row.id}`}>{row.title}<small>{date(row.deadline)}</small></Link></li>)}</ul> : <Empty>No deadlines are currently scheduled.</Empty>}</section></div>
-      <section className="panel block"><h2>Pending verification requests</h2><ComplaintTable rows={data.pending}/></section><RecentNotices/>
+      <section className="panel block"><h2>Pending verification requests</h2><ComplaintTable rows={data.pending}/></section>
+      <div className="dashboard-grid"><section className="panel block"><h2>{t('Recent activity')}</h2>
+      {data.activity.length ? <ol className="timeline">{data.activity.map((event,index)=><li key={index}><span className="timeline-dot"/>
+        <Link to={'/workspace/complaints/'+event.complaint_id}>#{event.complaint_id} · {t(event.state)}</Link>
+        <small>{date(event.timestamp)} · {t(event.action.replaceAll('_',' '))}</small></li>)}</ol> : <Empty>{t('No recent activity.')}</Empty>}
+      </section><RecentNotices/></div>
       {user?.role === 'supervisor' && <><section className="stack"><div className="panel-title"><h2>CivicLens alerts</h2><Link to="/workspace/lens">View rules and results <ArrowRight size={16}/></Link></div><Alerts items={data.alerts.slice(0, 3)}/></section><SupervisorReview/></>}
     </>)}</>
 }
@@ -120,7 +170,7 @@ export function Preferences() {
   const { user, language, changeLanguage } = useContext(AppContext)
   return <><div className="work-heading"><div><p className="eyebrow">ACCOUNT PREFERENCES</p><h1>Settings</h1></div></div><section className="panel block form-grid"><h2>{user?.name}</h2><p>{user?.email}</p><label>Interface language<select value={language} onChange={event => changeLanguage(event.target.value)}><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></label><p>Language preferences apply to the interface. Complaint text stays in the language in which it was submitted.</p></section></>
 }
-type AdminPayload = { users: User[]; audit: Event[]; demo: boolean }
+type AdminPayload = { users: User[]; history:(Event & {target_id:number})[]; audit: Event[]; demo: boolean }
 const blankDepartment = { id: 0, name: '', sla_hours: 72, verification_hours: 72, escalation_role: 'supervisor' }
 export function Admin() {
   const { user, toast } = useContext(AppContext)
@@ -132,11 +182,11 @@ export function Admin() {
   const [department, setDepartment] = useState(blankDepartment)
   const [category, setCategory] = useState({ id: 0, name: '', department_id: 0 })
   const [account, setAccount] = useState<{ id: number; role: string; department_id: number | null }>({ id: 0, role: 'citizen', department_id: null })
-  const [confirmReset, setConfirmReset] = useState(false)
+
   if (user?.role !== 'admin') return <Navigate to="/workspace" replace/>
   async function save(url: string, body: object, method = 'PUT') {
     setFailure('')
-    try { await api(url, { method, body: JSON.stringify(body) }); setRevision(value => value + 1); toast('Change recorded.'); setConfirmReset(false) }
+    try { await api(url, { method, body: JSON.stringify(body) }); setRevision(value => value + 1); toast('Change recorded.') }
     catch (err) { setFailure((err as Error).message) }
   }
   function onSave(event: FormEvent, path: string, payload: object, method?: string) { event.preventDefault(); void save(path, payload, method) }
@@ -146,6 +196,7 @@ export function Admin() {
   <label>Escalation recipient<select value={department.escalation_role} onChange={event => setDepartment({ ...department, escalation_role: event.target.value })}><option value="supervisor">Supervisors</option><option value="admin">Administrators</option></select></label><button className="button primary" type="submit">Save department</button></form>
   <form className="panel block form-grid" onSubmit={event => onSave(event, `/admin/categories/${category.id}`, category)}><h2>Complaint categories</h2><label>Category<select value={category.id} onChange={event => setCategory(catalog?.categories.find(item => item.id === +event.target.value) || { id: 0, name: '', department_id: 0 })}><option value="0">New category</option>{catalog?.categories.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Category name<input value={category.name} required onChange={event => setCategory({ ...category, name: event.target.value })}/></label><label>Default department<select value={category.department_id || ''} required onChange={event => setCategory({ ...category, department_id: +event.target.value })}><option value="">Choose department</option>{catalog?.departments.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><button className="button primary" type="submit">Save category</button></form>
   <form className="panel block form-grid" onSubmit={event => onSave(event, `/admin/users/${account.id}`, account, 'PATCH')}><h2>Users and roles</h2><label>User<select value={account.id || ''} required onChange={event => { const target = data?.users.find(item => item.id === +event.target.value); if (target) setAccount(target) }}><option value="">Choose account</option>{data?.users.filter(item => item.id !== user.id).map(item => <option value={item.id} key={item.id}>{item.email}</option>)}</select></label><label>Role<select value={account.role} onChange={event => setAccount({ ...account, role: event.target.value })}>{['citizen','officer','supervisor','admin'].map(role => <option key={role}>{role}</option>)}</select></label>{account.role === 'officer' && <label>Department<select value={account.department_id || ''} required onChange={event => setAccount({ ...account, department_id: +event.target.value })}><option value="">Choose department</option>{catalog?.departments.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}<button className="button primary" type="submit">Save role</button></form>
-  {data?.demo && <section className="panel block"><h2>Synthetic demo data</h2><p>Reset removes synthetic complaint records and recreates the baseline scenarios.</p>{confirmReset ? <div className="action-buttons"><button className="button danger" type="button" onClick={() => save('/demo/reset', {}, 'POST')}>Confirm synthetic reset</button><button className="button secondary" type="button" onClick={() => setConfirmReset(false)}>Cancel</button></div> : <button className="button secondary" type="button" onClick={() => setConfirmReset(true)}>Reset synthetic data</button>}</section>}</div>
+  {data?.demo && <section className="panel block"><h2>Isolated demonstration</h2><p>Open an active demo complaint to simulate a deadline breach. Dataset replacement requires the offline inventory, explicit complaint IDs and a verified backup.</p><Link to="/demo">Guided demo →</Link></section>}</div>
+  <section className="panel block"><h2>Administrative activity</h2>{data?.history.length ? <ul className="simple-list">{data.history.map(item=><li key={item.id}>{item.action} · #{item.target_id} · Admin #{item.actor_id}<small>{date(item.timestamp)}</small></li>)}</ul> : <Empty>No configuration changes recorded yet.</Empty>}</section>
   <section className="panel block"><h2>Recent complaint audit events</h2><div className="table-scroll"><table><thead><tr><th>Complaint</th><th>Action</th><th>Actor role</th><th>Timestamp</th></tr></thead><tbody>{data?.audit.map(item => <tr key={item.id}><td><Link to={`/workspace/complaints/${item.complaint_id}`}>#{item.complaint_id}</Link></td><td>{item.action.replaceAll('_',' ')}</td><td>{item.actor_role}</td><td>{date(item.timestamp)}</td></tr>)}</tbody></table></div></section></>
 }

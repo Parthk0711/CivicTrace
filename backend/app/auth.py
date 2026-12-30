@@ -30,6 +30,7 @@ def hosted_demo_passwords():
     return values
 
 class Credentials(BaseModel):
+    turnstile_token: str = ""
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=128)
 

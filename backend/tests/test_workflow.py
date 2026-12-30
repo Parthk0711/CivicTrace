@@ -38,8 +38,8 @@ def test_hackathon_workflow(client):
     category = next(row for row in catalog["categories"] if row["name"] == "Potholes and roads")
     road_department = next(row for row in catalog["departments"] if row["id"] == category["department_id"])
     sanitation_department = next(row for row in catalog["departments"] if row["name"] == "Sanitation")
-    suggestion_input = {"text": "deep pothole on Market Road broken road and asphalt", "category_id": category["id"],
-                        "ward": "Lake Ward", "latitude": 19.073, "longitude": 72.877}
+    suggestion_input = {"text": "Deep pothole on Market Road near a bus stop in Kothrud. A deep pothole in the broken road and loose asphalt", "category_id": category["id"],
+                        "ward": "Kothrud", "latitude": 18.507, "longitude": 73.807}
     suggestion = client.post("/api/suggest", headers=citizen, json=suggestion_input).json()
     assert suggestion["category"] == "Potholes and roads"
     assert suggestion["department"] == "Road Maintenance"

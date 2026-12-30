@@ -13,3 +13,15 @@ describe('accountability formatting', () => {
     expect(percent(.667)).toBe('67%')
   })
 })
+
+import {translations} from './locales'
+import {messages} from './messages'
+describe('Citizen messages',()=>{
+  it('translates every registered message and every API decision',()=>{
+    for (const [key] of messages) {
+      expect(translations.mr[key]).toMatch(/[ऀ-ॿ]/)
+      expect(translations.hi[key]).toMatch(/[ऀ-ॿ]/)
+      if (/^[A-Z]+_/.test(key)) expect(translations.en[key]).toBeTruthy()
+    }
+  })
+})

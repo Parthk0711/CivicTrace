@@ -21,6 +21,11 @@
 **/dist
 **/test-results
 **/playwright-report
+**/*.dump
+**/*.backup
+backups
+CivicTrace-Round2-*.zip
+backend/tests
 **/*.db
 **/*.db-*
 **/*.sqlite*

@@ -1,0 +1,9 @@
+# Offline visual matching
+
+The original [TinyCLIP ViT 40M/32](https://huggingface.co/wkcn/TinyCLIP-ViT-40M-32-Text-19M-LAION400M) model is MIT licensed. See [Microsoft's notice](LICENSE). We used the [ONNX community conversion](https://huggingface.co/onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX/tree/737108a175dc6c043d9e64cf738baa91a272f7cb) at a fixed revision. The 85,618,595-byte quantized joint model is only required for preparation.
+
+The 40,660,738-byte quantized image graph and a bank of text embeddings live in this folder. Run `python scripts/prepare_vision.py` from the repository root only when regenerating the artifacts. Preparation needs Python 3.12, the runtime requirements, `onnx==1.18.0` and `tokenizers==0.21.2`. It downloads two checksum-pinned public files to the ignored .tools directory. Runtime and Docker use the bundled outputs without any Hugging Face requests.
+
+The processor uses an RGB centre crop, 224 pixels square, CLIP normalization and cosine similarity. The category selects a group of prompts. Description keywords adjust relevant groups, with related subjects permitted for ambiguous scenes. Custom categories use the broad fallback group. There is no free-form text tower at runtime. Distinctive unrelated subjects and non-photo prompts compete with the issue prompts. The thresholds in [vision.py](../app/vision.py) are prototype heuristics. Replace uncertain evidence. No similarity score establishes authenticity, freshness or repair quality.
+
+The model can miss small subjects, obscured damage, issues near the edge of a photo and unfamiliar scenes. It can confuse a related location with evidence of the actual fault. Keep real uploads private and obtain representative, independently labelled local data before relying on these rules for public service decisions.

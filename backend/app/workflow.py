@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from math import asin, cos, radians, sin, sqrt
 
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import or_, select, update
 
 from .auth import require
@@ -88,48 +88,69 @@ def submit(session, user, data, prediction):
     notify(session, complaint, f"audit-{assignment.id}", f"{complaint_code(complaint)} submitted and assigned to {department.name}.")
     return complaint
 
-def file_data(upload):
+def file_data(upload, context=None):
     with heavy_work:
-        return decode_image(upload)
+        return decode_image(upload, context)
 
-def decode_image(upload):
+
+def decode_image(upload, context=None):
     import imagehash
-
+    from .vision import assess, reject
     blob = upload.file.read(IMAGE_LIMIT + 1)
     if not blob or len(blob) > IMAGE_LIMIT:
-        raise HTTPException(422, "Images must be between 1 byte and 4 MiB.")
+        reject("REJECTED_INVALID_FILE")
     try:
-        with Image.open(io.BytesIO(blob)) as source:
-            if source.format not in IMAGE_TYPES or source.width * source.height > 16_000_000:
-                raise HTTPException(422, "Use PNG, JPEG or WebP images up to 16 megapixels.")
-            media = IMAGE_TYPES[source.format]
+        with Image.open(io.BytesIO(blob), formats=list(IMAGE_TYPES)) as source:
+            if source.width * source.height > 16_000_000 or max(source.size) > 10000 or getattr(source, "is_animated", False):
+                reject("REJECTED_INVALID_FILE")
+            if source.format == "JPEG" and not blob.rstrip().endswith(bytes.fromhex("ffd9")):
+                reject("REJECTED_INVALID_FILE")
             source.verify()
-        with Image.open(io.BytesIO(blob)) as source:
+        with Image.open(io.BytesIO(blob), formats=list(IMAGE_TYPES)) as source:
             metadata = source.getexif()
-            # Only interpret an explicit original timezone offset.
-            captured = metadata.get(36867)
-            offset = metadata.get(36881)
+            exif = metadata.get_ifd(34665) if 34665 in metadata else metadata
+            captured, offset = exif.get(36867), exif.get(36881)
             when = None
             if isinstance(captured, str) and isinstance(offset, str):
                 try:
                     when = int(datetime.strptime(captured + offset, "%Y:%m:%d %H:%M:%S%z").timestamp())
-                except ValueError:
+                except (OverflowError, ValueError, OSError):
                     pass
-            digest = str(imagehash.phash(source))
-            cleaned = io.BytesIO()
-            source.convert("RGB").save(cleaned, format=source.format)
-    except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError):
-        raise HTTPException(422, "That file could not be decoded as a supported image.")
+            if context and any(marker in str(source.info.get(key, "")).lower()
+                               for key in ("parameters", "Software", "Description", "workflow")
+                               for marker in ("stable diffusion", "midjourney", "comfyui", "negative prompt:")):
+                reject("REQUIRES_REVIEW")
+            source.load()
+            source.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            ImageOps.exif_transpose(source, in_place=True)
+            if "A" in source.getbands() or "transparency" in source.info:
+                rgba = source.convert("RGBA")
+                image = Image.new("RGB", source.size, "white")
+                image.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                image = source.convert("RGB")
+            image.info.clear()
+        if context:
+            assess(image, *context)
+        digest = str(imagehash.phash(image))
+        cleaned = io.BytesIO()
+        image.save(cleaned, format="JPEG", quality=90)
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError,
+            IndexError, TypeError, OverflowError, EOFError):
+        reject("REJECTED_INVALID_FILE")
     if cleaned.tell() > IMAGE_LIMIT:
-        raise HTTPException(422, "The processed image exceeds 4 MiB.")
-    return cleaned.getvalue(), media, hashlib.sha256(blob).hexdigest(), digest, when
+        reject("REJECTED_INVALID_FILE")
+    return cleaned.getvalue(), "image/jpeg", hashlib.sha256(blob).hexdigest(), digest, when
 
-def evidence(session, complaint, uploads, kind, resolution=None):
+
+def evidence(session, complaint, uploads, kind, resolution=None, prepared=None):
     if len(uploads) > 4:
         raise HTTPException(422, "Upload at most four images per action.")
     if kind == "after" and not uploads:
         raise HTTPException(422, "Attach at least one resolution photograph.")
-    prepared = [file_data(upload) for upload in uploads]
+    screened = prepared is not None
+    if prepared is None:
+        prepared = [file_data(upload) for upload in uploads]
     files = []
     storage = os.getenv("EVIDENCE_STORAGE", "database")
     from .db import PRODUCTION
@@ -165,6 +186,15 @@ def evidence(session, complaint, uploads, kind, resolution=None):
         checks = {"performed": ["type", "size", "SHA-256", "64-bit perceptual hash", "cross-complaint reuse", "capture timestamp"],
                   "passed": passed, "warnings": warnings, "timestamp_available": when is not None,
                   "recommendation": "Inspect the original and resolution images together." if warnings else "Review the proposed action and images."}
+        if screened:
+            from .seed import illustrative_image
+            if DEMO and sha == hashlib.sha256(illustrative_image()).hexdigest():
+                passed.append("Exact labelled road fixture for the reserved demo citizen")
+                checks["decision"] = "DEMO_FIXTURE"
+            else:
+                checks["performed"].extend(["resolution and exposure", "contrast and sharpness", "TinyCLIP relevance"])
+                passed.append("Citizen photo quality and visual relevance screening")
+                checks["decision"] = "ACCEPTED"
         key = uuid.uuid4().hex
         if storage == "filesystem":
             directory = ROOT / "evidence"
@@ -187,6 +217,12 @@ def transition(session, user, complaint, data, uploads):
     state = complaint.state
     next_state = state
     details = {}
+    prepared = None
+    if uploads and action in ("supplement", "reject"):
+        require(user, "citizen")
+        from .vision import screen
+        prepared = screen(session, user, session.get(Category, complaint.category_id).name,
+                          complaint.title + " " + complaint.description, uploads, before=action == "supplement")
     if action in ("start", "note", "clarification", "transfer", "resolution", "recategorize"):
         require(user, "officer")
         if state not in ACTIVE:
@@ -239,12 +275,12 @@ def transition(session, user, complaint, data, uploads):
             complaint.closed_at = now()
         else:
             next_state = "Disputed"
-            evidence(session, complaint, uploads, "dispute", attempt)
+            evidence(session, complaint, uploads, "dispute", attempt, prepared)
     elif action == "supplement":
         require(user, "citizen")
         if state in CLOSED or (not uploads and not reason):
             raise HTTPException(422, "An open complaint and additional information are required.")
-        evidence(session, complaint, uploads, "before")
+        evidence(session, complaint, uploads, "before", prepared=prepared)
     else:
         require(user, "supervisor")
         if state in CLOSED or not reason:
@@ -312,11 +348,16 @@ def evaluate_deadlines(session):
     upcoming = session.scalars(select(Complaint).where(Complaint.state.not_in(CLOSED), Complaint.deadline > timestamp,
                                                         Complaint.deadline <= timestamp + 86400)).all()
     waiting = session.scalars(select(Complaint).where(Complaint.state == "Awaiting Citizen Verification")).all()
-    for complaint in upcoming + waiting:
+    latest = {}
+    if waiting:
+        for item in session.scalars(select(Resolution).where(Resolution.complaint_id.in_(
+                [row.id for row in waiting])).order_by(Resolution.id)):
+            latest[item.complaint_id] = item
+    for complaint in dict.fromkeys(upcoming + waiting):
         if complaint in upcoming:
-            enqueue_reminder(session, complaint, f"deadline-{complaint.deadline}", "The resolution deadline is within 24 hours.")
+            enqueue_reminder(session, complaint, f"deadline-{complaint.id}-{complaint.deadline}", "The resolution deadline is within 24 hours.")
         if complaint in waiting:
-            attempt = latest_resolution(session, complaint)
+            attempt = latest.get(complaint.id)
             if attempt and timestamp >= attempt.submitted_at + 86400:
                 department = session.get(Department, complaint.department_id)
                 expired = timestamp >= attempt.submitted_at + department.verification_hours * 3600

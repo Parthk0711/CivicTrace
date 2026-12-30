@@ -1,17 +1,17 @@
 import argparse
 import io
 import os
-from types import SimpleNamespace
+
 
 from PIL import Image, ImageDraw
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from .auth import hosted_demo_passwords, passwords
 from .catalog import CATALOG, initialize_catalog
 from .db import DEMO, PRODUCTION, Session
-from .models import Audit, Category, Complaint, Department, Evidence, Notification, Resolution, Support, User, now
-from .schemas import Action
-from .workflow import evaluate_deadlines, evidence, submit, transition
+from .models import Category, Complaint, User
+from .workflow import evaluate_deadlines
+from .demo_data import install, OFFICERS
 
 def illustrative_image(repaired=False):
     image = Image.new("RGB", (480, 320), "#94abb7")
@@ -56,56 +56,28 @@ def populate(session):
             session.add(User(email=email.strip().lower(), name="Administrator", password=passwords.hash(password), role="admin"))
             session.commit()
         return
+    actors = accounts(session)
+    if not session.scalar(select(Complaint.id).limit(1)):
+        install(session, *actors)
+    session.commit()
+    evaluate_deadlines(session)
+
+
+def accounts(session):
     named_categories = {item.name: item for item in session.scalars(select(Category))}
     categories = [named_categories[name] for name, _, _ in CATALOG if name in named_categories]
     if len(categories) != len(CATALOG):
         raise RuntimeError("Restore the original demo category names before reseeding.")
     citizen = demo_user(session, "citizen", "Asha Mehta", "citizen")
-    demo_user(session, "supervisor", "Samira Rao", "supervisor")
+    supervisor = demo_user(session, "supervisor", "Samira Rao", "supervisor")
     demo_user(session, "admin", "Dev Shah", "admin")
     officers = {}
     for index, category in enumerate(categories):
         short = ("officer", "sanitation")[index] if index < 2 else f"department{index + 1}"
-        officers[category.department_id] = demo_user(session, short, "Rohan Desai" if index == 0 else f"Demo Officer {index + 1}",
+        officers[category.department_id] = demo_user(session, short, OFFICERS[index],
                                                      "officer", category.department_id)
-    if session.scalar(select(Complaint.id).where(Complaint.synthetic.is_(True)).limit(1)):
-        session.commit()
-        return
-    titles = (
-        "Deep pothole on Market Road", "Overflowing rubbish near Pine Market", "Water pipe leak at Juniper Square",
-        "Street lamp out by the library", "Blocked storm drain on Lotus Avenue", "Damaged bench at Civic Park",
-    )
-    for index, title in enumerate(titles):
-        category = categories[index]
-        repeats = 5 if index == 0 else 3
-        for offset in range(repeats):
-            row = submit(session, citizen, {
-                "category_id": category.id, "title": title if offset == 0 else f"{title} · block {offset + 1}",
-                "description": f"{title}. The issue affects daily access to the fictional neighbourhood.",
-                "address": "Fictional Civic Ward service road", "ward": ["Lake Ward", "Garden Ward"][index % 2],
-                "latitude": 19.073 + index * .014, "longitude": 72.877 + offset * .001,
-                "priority": "Routine",
-            }, {"source": "synthetic scenario"})
-            if index == 0:
-                evidence(session, row, [SimpleNamespace(file=io.BytesIO(illustrative_image()))], "before")
-                if offset in (1, 2, 3):
-                    row.demo_offset = row.deadline - now() + 10
-            if offset == repeats - 1:
-                officer = officers[category.department_id]
-                photo = SimpleNamespace(file=io.BytesIO(illustrative_image(repaired=True)))
-                transition(session, officer, row, Action(action="resolution", work="Restored access",
-                           reason="Synthetic training scenario with a labelled illustration."), [photo])
-                transition(session, citizen, row, Action(action="accept"), [])
-    session.commit()
-    evaluate_deadlines(session)
+    return categories, citizen, officers, supervisor
 
-def reset(session):
-    ids = select(Complaint.id).where(Complaint.synthetic.is_(True))
-    for model in (Support, Notification, Audit, Evidence, Resolution):
-        session.execute(delete(model).where(model.complaint_id.in_(ids)))
-    session.execute(delete(Complaint).where(Complaint.synthetic.is_(True)))
-    session.commit()
-    populate(session)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

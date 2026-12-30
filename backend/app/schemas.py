@@ -18,6 +18,7 @@ class Suggestion(Location):
     category_id: int | None = Field(default=None, gt=0)
 
 class Submission(Location):
+    turnstile_token: str = ""
     title: str = Field(min_length=4, max_length=160)
     description: str = Field(min_length=10, max_length=5000)
     address: str = Field(min_length=3, max_length=300)
