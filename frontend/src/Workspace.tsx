@@ -113,7 +113,7 @@ function SupervisorReview() {
   if (error) return <ErrorText message={error}/>
   if (!data) return <Loading/>
   return <>
-    <section className="panel block"><h2>Resolution evidence for review</h2><ComplaintTable rows={data.flagged}/></section>
+    <IntakeQueue/><section className="panel block"><h2>Resolution evidence for review</h2><ComplaintTable rows={data.flagged}/></section>
     <section className="panel block"><h2>Reopened complaints</h2><ComplaintTable rows={data.reopened}/></section>
     <div className="dashboard-grid"><section className="panel block"><h2>Officer workload</h2><div className="table-scroll"><table><thead><tr><th>Officer</th><th>Department</th><th>Open assignments</th></tr></thead><tbody>{data.workload.map(row => <tr key={row.name + row.department}><td>{row.name}</td><td>{row.department}</td><td>{row.active}</td></tr>)}</tbody></table></div></section><section className="panel block"><h2>Supervisory decisions</h2>{data.decisions.length ? <ul className="simple-list">{data.decisions.map(row => <li key={row.id}><Link to={`/workspace/complaints/${row.complaint_id}`}>Complaint #{row.complaint_id} · {row.action}</Link><p>{row.reason}</p><small>{date(row.timestamp)}</small></li>)}</ul> : <Empty>No supervisory decisions have been recorded.</Empty>}</section></div>
   </>
@@ -181,4 +181,44 @@ export function Admin() {
   {data?.demo && <section className="panel block"><h2>Isolated demonstration</h2><p>Open an active demo complaint to simulate a deadline breach. Dataset replacement requires the offline inventory, explicit complaint IDs and a verified backup.</p><Link to="/demo">Guided demo →</Link></section>}</div>
   <section className="panel block"><h2>Administrative activity</h2>{data?.history.length ? <ul className="simple-list">{data.history.map(item=><li key={item.id}>{item.action} · #{item.target_id} · Admin #{item.actor_id}<small>{date(item.timestamp)}</small></li>)}</ul> : <Empty>No configuration changes recorded yet.</Empty>}</section>
   <section className="panel block"><h2>Recent complaint audit events</h2><div className="table-scroll"><table><thead><tr><th>Complaint</th><th>Action</th><th>Actor role</th><th>Timestamp</th></tr></thead><tbody>{data?.audit.map(item => <tr key={item.id}><td><Link to={`/workspace/complaints/${item.complaint_id}`}>#{item.complaint_id}</Link></td><td>{item.action.replaceAll('_',' ')}</td><td>{item.actor_role}</td><td>{date(item.timestamp)}</td></tr>)}</tbody></table></div></section></>
+}
+
+type Intake = {id:number;edit_id:number|null;payload:{title:string;description:string;address:string;ward:string;review_reason:string};flags:string[];category:string;photo:boolean}
+function IntakeQueue(){
+  const t=useText()
+  const [revision,refresh]=useState(0)
+  const {data,error}=useData<Intake[]>('/proof-reviews',revision)
+  if(error)return <ErrorText message={error}/>
+  if(!data?.length)return null
+  return <section className="panel block stack"><h2>{t('Manual review')}</h2>
+    {data.map(item=><IntakeItem key={item.id} item={item} done={()=>refresh(x=>x+1)}/>)}</section>
+}
+function IntakeItem({item,done}:{item:Intake;done:()=>void}){
+  const t=useText(), [note,write]=useState(''),[error,fail]=useState(''),[url,show]=useState(''),[busy,working]=useState(false)
+  const base='/proof-reviews/'+item.id
+  useEffect(()=>{
+    if(!item.photo)return
+    let active=true,src=''
+    fetch('/api'+base+'/photo',{headers:{Authorization:'Bearer '+sessionStorage.getItem('ct-token')}})
+      .then(r=>{if(!r.ok)throw Error();return r.blob()})
+      .then(blob=>{if(active){src=URL.createObjectURL(blob);show(src)}})
+      .catch(()=>{if(active)fail('Evidence could not be loaded.')})
+    return ()=>{active=false;URL.revokeObjectURL(src)}
+  },[base,item.photo])
+  async function decide(approve:boolean){
+    working(true)
+    try{await api(base,{method:'POST',body:JSON.stringify({note,approve})}); done()}
+    catch(e){fail((e as Error).message)}finally{working(false)}
+  }
+  const p=item.payload
+  return <article className="form-grid"><strong>{p.title} · {t(item.category)}</strong>
+    {item.edit_id&&<Link to={'/workspace/complaints/'+item.edit_id}>{t('Review Complaint Details')}</Link>}
+    <p>{p.description}</p><p>{p.address} · {p.ward}</p>
+    {url&&<img className="review-photo" src={url} alt={t('Review Complaint Details')}/>}
+    <div className="proof-text review">{item.flags.map(x=><p key={x}>{t(x)}</p>)}<p>{p.review_reason}</p></div>
+    <label>{t('Decision reason')}<textarea value={note} onChange={e=>write(e.target.value)} maxLength={500}/></label>
+    <ErrorText message={t(error)}/>
+    <div className="action-buttons">{[true,false].map(approve=><button key={String(approve)} className={'button '+(approve?'primary':'secondary')}
+      onClick={()=>decide(approve)} disabled={busy||note.trim().length<4||(approve&&item.photo&&!url)}>{t(approve?'Approve request':'Decline request')}</button>)}</div>
+  </article>
 }

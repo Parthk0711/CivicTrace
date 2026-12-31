@@ -7,6 +7,7 @@ from .models import Audit, Category, Complaint, Department, Notification, User
 
 IST = timezone(timedelta(hours=5, minutes=30))
 TITLES = {
+    "resolution_review":"Supervisor review requested", "edit":"Complaint updated", "withdraw":"Complaint withdrawn",
     "assigned": "Complaint registered and routed", "reassign": "Officer assignment changed",
     "officer_role_changed": "Reassignment required", "start": "Officer accepted the case and started work",
     "transfer": "Department changed", "resolution": "Resolution proposed for citizen verification",

@@ -15,16 +15,25 @@ BASE = "https://huggingface.co/onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION
 
 # Identify both plausible civic subjects and competing non-evidence subjects.
 PROMPTS = {
-    "roads": ["a pothole in the road", "broken asphalt pavement with cracks", "a damaged street surface", "a damaged sidewalk", "a paved road"],
+    "roads": ["a pothole in the road", "broken asphalt pavement with cracks", "a damaged street surface", "a damaged sidewalk"],
     "garbage": ["piles of garbage dumped on the street", "overflowing trash cans and litter", "a dumpster full of waste"],
     "water": ["water leaking from a broken pipe", "a burst water main spraying water on the street", "a water tap and plumbing pipes"],
-    "lights": ["a street light on a pole", "a broken street lamp", "a dark city street at night with streetlights"],
-    "drains": ["a blocked sewer drain", "a storm drain grate or manhole", "a flooded street with standing water", "an open drainage ditch"],
-    "works": ["a broken park bench", "damaged railings and a sidewalk", "a public building", "a footbridge in a park"],
+    "lights": ["a street light on a pole", "a broken street lamp", "a few street lights in darkness", "an unlit street at night", "a dark city street at night with streetlights"],
+    "drains": ["a blocked sewer drain", "a drain overflowing with dirty water on a street", "a clogged drainage ditch full of leaves", "a storm drain grate or manhole", "a flooded street with standing water", "an open drainage ditch"],
+    "works": ["a broken park bench", "a damaged wooden bench with missing slats", "a broken concrete structure", "damaged railings and a sidewalk", "a public building", "a footbridge in a park"],
     "electric": ["a power transformer and electrical wires", "overhead electricity lines", "an electrical box with exposed wires"],
     "safety": ["a dangerous pedestrian crossing", "a road barrier", "a traffic intersection with signs"],
     "other": ["urban public infrastructure", "a city street outdoors", "a public space in a neighborhood"],
-    "irrelevant": ["a selfie", "a portrait of a person", "a group of friends posing for a photo", "a pet dog", "a cat", "a wild animal", "a bird", "a plate of food", "a meal", "a cup of coffee", "a close up of flowers", "a room indoors", "a product for sale", "an airplane", "a rocket launch", "a sports game"],
+    "hole": ["a pothole in the road", "a large hole in the asphalt filled with rainwater", "a dangerous crater in a road"],
+    "clear_roads": ["a freshly resurfaced road", "a smooth asphalt road", "a repaired pothole with an asphalt patch", "a patch of new asphalt on the road", "a road after repaving"],
+    "clear_garbage": ["a clean street with no litter", "empty trash bins on a clean sidewalk", "a clean open space after rubbish removal"],
+    "clear_water": ["a repaired water pipeline", "clean dry water pipes", "a faucet and a water meter"],
+    "clear_drains": ["a clear drainage channel", "a clean roadside storm drain grate", "a dry gutter on a road"],
+    "clear_lights": ["a working street lamp lit up at night", "street lights along a road at night"],
+    "clear_works": ["a repaired sidewalk", "a clean park bench", "a railing by the road", "a repaired footbridge"],
+    "clear_electric": ["an electrical pole with wires", "an enclosed electrical distribution box"],
+    "clear_safety": ["a pedestrian crosswalk", "a safety barrier", "a traffic signal"],
+    "irrelevant": ["a selfie", "a person taking a selfie", "a slice of pizza", "a pizza with cheese", "a laptop computer", "an empty classroom with desks", "a living room", "a bedroom", "a dog outdoors", "a close up of a face", "a portrait of a person", "a group of friends posing for a photo", "a pet dog", "a cat", "a wild animal", "a bird", "a plate of food", "a meal", "a cup of coffee", "a close up of flowers", "a room indoors", "a product for sale", "an airplane", "a rocket launch", "a sports game"],
     "unsupported": ["a screenshot of an app", "a web page screenshot", "a computer screen with text", "a printed document", "a page of a book", "a receipt", "a cartoon illustration", "an internet meme with text", "a graphic design poster", "a drawing", "a video game screenshot"],
 }
 
@@ -56,4 +65,5 @@ if __name__ == "__main__":
             vectors.append(session.run(["text_embeds"], inputs)[0][0])
             labels.append(label)
     np.savez(OUT / "prompts.npz", labels=labels, vectors=vectors)
-    onnx.utils.extract_model(model, str(OUT / "tinyclip.onnx"), ["pixel_values"], ["image_embeds"])
+    if not (OUT / "tinyclip.onnx").exists():
+        onnx.utils.extract_model(model, str(OUT / "tinyclip.onnx"), ["pixel_values"], ["image_embeds"])

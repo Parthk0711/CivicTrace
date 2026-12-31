@@ -17,7 +17,15 @@ class Suggestion(Location):
     text: str = Field(min_length=3, max_length=5200)
     category_id: int | None = Field(default=None, gt=0)
 
+class Verification(BaseModel):
+    title: str = Field(max_length=160)
+    description: str = Field(max_length=5000)
+    category_id: int | None = Field(default=None, gt=0)
+
+
 class Submission(Location):
+    review_reason: str = Field(default="", max_length=500)
+    revision: int | None = None
     turnstile_token: str = ""
     title: str = Field(min_length=4, max_length=160)
     description: str = Field(min_length=10, max_length=5000)
@@ -36,7 +44,8 @@ class Submission(Location):
         return self
 
 class Action(BaseModel):
-    action: Literal["start", "progress", "note", "clarification", "transfer", "resolution", "recategorize",
+    request_review: bool = False
+    action: Literal["withdraw", "approve_resolution", "start", "progress", "note", "clarification", "transfer", "resolution", "recategorize",
                     "accept", "reject", "supplement", "reopen", "close", "reassign", "deadline"]
     reason: str = Field(default="", max_length=3000)
     work: str = Field(default="", max_length=200)

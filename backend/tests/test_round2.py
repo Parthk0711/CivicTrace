@@ -169,14 +169,15 @@ def test_testkeys_refused_in_production(client, verification, monkeypatch):
     assert client.get("/api/config").status_code == 503
 
 
-def test_registration_and_supervisor_reassignment(client, citizen):
+def test_registration_and_supervisor_reassignment(client, citizen, clean_case):
     admin, supervisor = sign_in(client, "admin"), sign_in(client, "supervisor")
     data = {"email":"promoted@example.test", "password":"temporary-password", "name":"Neha Roy"}
     account = client.post("/api/register", json=data).json()
     token = client.post("/api/login",json=data).json()["access_token"]
     officer = {"Authorization":"Bearer "+token}
     assert client.patch(f"/api/admin/users/{account['id']}", headers=admin, json={"role":"officer","department_id":1}).status_code == 200
-    row = post_form(client, "/api/complaints", citizen, DATA).json()
+    assert post_form(client, "/api/complaints", citizen, DATA).status_code == 422
+    row = post_form(client, "/api/complaints", citizen, DATA, ROAD).json()
     path = f"/api/complaints/{row['id']}/actions"
     assert post_form(client,path,officer,{"action":"start"}).status_code == 403
     assert post_form(client,path,supervisor,{"action":"reassign","officer_id":account["id"],"reason":"Coverage"}).status_code == 200

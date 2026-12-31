@@ -65,7 +65,7 @@ export function Clock({ row }: { row: Complaint }) {
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - stamp) / 1000)), 1000)
     return () => clearInterval(timer)
   }, [row.server_time])
-  const closed = row.state === 'Citizen Verified' || row.state === 'Supervisor Closed'
+  const closed = ['Citizen Verified','Supervisor Closed','Withdrawn'].includes(row.state)
   return <span className={row.overdue ? 'danger-text' : 'muted'}>{closed ? date(row.deadline) : remaining(row.deadline, row.server_time + elapsed)}</span>
 }
 export function Metrics({ items }: { items: { label: string; value: ReactNode; icon?: ReactNode }[] }) {

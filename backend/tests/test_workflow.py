@@ -1,6 +1,9 @@
 import json
 
-from app.seed import illustrative_image
+from pathlib import Path
+
+def sample(name):
+    return (Path(__file__).parent/"samples"/(name+".jpg")).read_bytes()
 
 PASSWORD = "CivicTrace2027!"
 
@@ -29,7 +32,7 @@ def test_registration_and_private_routes(client):
     assert client.get("/api/admin", headers=user).status_code == 403
     assert client.get("/api/complaints").status_code == 401
 
-def test_hackathon_workflow(client):
+def test_hackathon_workflow(client, clean_case):
     citizen, road, sanitation, supervisor, admin = [sign_in(client, role) for role in (
         "citizen", "officer", "sanitation", "supervisor", "admin"
     )]
@@ -51,7 +54,7 @@ def test_hackathon_workflow(client):
 
     payload = {"title": "Deep pothole on Market Road", "description": "A pothole and broken road surface need asphalt repair.",
                "address": "Private residence Oak Example 123", "ward": "Lake Ward", "category_id": category["id"]}
-    original = illustrative_image()
+    original = sample("pothole")
     invalid = post_form(client, "/api/complaints", citizen, payload, b"not an image")
     assert invalid.status_code == 422
     filed = post_form(client, "/api/complaints", citizen, payload, original)
@@ -74,9 +77,13 @@ def test_hackathon_workflow(client):
     assert client.post(demo, headers=admin).json()["escalated"] == 0
     assert client.get(detail, headers=supervisor).json()["state"] == "Assigned"
     assert post_form(client, actions, road, {"action": "resolution", "work": "Repair", "reason": "Patched"}).status_code == 422
-    assert post_form(client, actions, road, {"action": "resolution", "work": "Patch road", "reason": "Patched"}, original).status_code == 200
+    proposal = {"action":"resolution","work":"Patch road","reason":"Patched"}
+    for bad in (original, sample("pizza"), sample("selfie"),sample("room"),sample("laptop")):
+        assert post_form(client,actions,road,proposal,bad).status_code==422
+    assert not client.get(detail,headers=citizen).json()["resolutions"]
+    assert post_form(client,actions,road,proposal,sample("road1")).status_code == 200
     photo = [item for item in client.get(detail, headers=citizen).json()["evidence"] if item["kind"] == "after"][0]
-    assert "Possible cross-complaint image reuse." in photo["checks"]["warnings"]
+    assert photo["checks"]["decision"]=="ACCEPTED"
     assert not photo["checks"]["timestamp_available"]
     assert client.get(f"/api/evidence/{photo['id']}").status_code == 401
     assert client.get(f"/api/evidence/{photo['id']}", headers=citizen).headers["cache-control"] == "private, no-store"
@@ -84,9 +91,9 @@ def test_hackathon_workflow(client):
     assert post_form(client, actions, citizen, {"action": "reject"}).status_code == 422
     assert post_form(client, actions, citizen, {"action": "reject", "reason": "The pothole is still present."}).json()["state"] == "Disputed"
     assert client.get("/api/complaints?state=Disputed", headers=supervisor).json()["total"] >= 1
-    assert post_form(client, actions, supervisor, {"action": "reopen", "reason": "Original image was reused."}).json()["state"] == "Reopened"
+    assert post_form(client, actions, supervisor, {"action": "reopen", "reason": "Inspect the reported surface."}).json()["state"] == "Reopened"
     assert post_form(client, actions, road, {"action": "resolution", "work": "Repaired road surface", "reason": "Added new evidence"},
-                     illustrative_image(repaired=True)).status_code == 200
+                     sample("road2")).status_code == 200
     assert post_form(client, actions, citizen, {"action": "accept"}).json()["state"] == "Citizen Verified"
     assert post_form(client, actions, citizen, {"action": "accept"}).status_code == 409
     complete = client.get(detail, headers=citizen).json()
@@ -103,13 +110,13 @@ def test_hackathon_workflow(client):
     assert client.patch("/api/notifications", headers=citizen).status_code == 200
     assert client.get("/api/notifications", headers=citizen).json()["unread"] == 0
 
-def test_supervisory_closure_is_separate(client):
+def test_supervisory_closure_is_separate(client, clean_case):
     citizen, officer, supervisor = [sign_in(client, role) for role in ("citizen", "officer", "supervisor")]
     row = post_form(client, "/api/complaints", citizen, {"title": "Broken road pavement", "description": "The broken road has a deep pothole.",
-                    "address": "Fictional test avenue", "ward": "Private entry never published", "category_id": 1}).json()
+                    "address": "Fictional test avenue", "ward": "Private entry never published", "category_id": 1},sample("pothole")).json()
     actions = f"/api/complaints/{row['id']}/actions"
     assert post_form(client, actions, officer, {"action": "resolution", "reason": "Recorded", "work": "Work"},
-                     illustrative_image()).status_code == 200
+                     sample("road1")).status_code == 200
     assert post_form(client, actions, supervisor, {"action": "close", "reason": "Too soon"}).status_code == 409
     assert post_form(client, actions, citizen, {"action": "reject", "reason": "Still damaged"}).status_code == 200
     prior = client.get("/api/public").json()

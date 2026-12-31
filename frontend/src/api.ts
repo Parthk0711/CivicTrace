@@ -2,7 +2,7 @@ export type User = { id: number; name: string; email: string; role: 'citizen' | 
 export type Department = { id: number; name: string; sla_hours: number; verification_hours: number; escalation_role: string }
 export type Category = { id: number; name: string; department_id: number }
 export type Catalog = { departments: Department[]; categories: Category[] }
-export type Complaint = { id: number; reference: string; title: string; description: string; department: string; category: string; state: string; deadline: number; original_deadline: number; server_time: number; created_at: number; overdue: boolean; escalated_at: number | null; officer: string | null; officer_id: number | null; department_id: number; category_id: number; ward: string; address: string; priority: string; synthetic: boolean }
+export type Complaint = { latitude:number|null; longitude:number|null; prediction?:{current_photos?:number[]}; id: number; reference: string; title: string; description: string; department: string; category: string; state: string; deadline: number; original_deadline: number; server_time: number; created_at: number; overdue: boolean; escalated_at: number | null; officer: string | null; officer_id: number | null; department_id: number; category_id: number; ward: string; address: string; priority: string; synthetic: boolean }
 export type Event = { id: number; action: string; previous: string; state: string; actor_role: string; actor_id: number | null; reason: string; timestamp: number; details: Record<string, unknown>; complaint_id: number }
 export type Evidence = { uploaded_at:number|null; id: number; kind: string; resolution_id: number | null; checks: { performed: string[]; passed: string[]; warnings: string[]; recommendation: string; timestamp_available: boolean } }
 export type Resolution = { id: number; action: string; remarks: string; decision: string | null; reason: string | null; submitted_at: number }
@@ -32,7 +32,7 @@ export function multipart(payload: object, files: File[] = []) {
   return body
 }
 export const date = (time: number) => new Date(time * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-export const states = ['Submitted', 'Assigned', 'In Progress', 'Awaiting Citizen Verification', 'Citizen Verified', 'Disputed', 'Reopened', 'Supervisor Closed']
+export const states = ['Submitted', 'Assigned', 'In Progress', 'Awaiting Citizen Verification', 'Citizen Verified', 'Disputed', 'Reopened', 'Supervisor Closed', 'Resolution review', 'Withdrawn']
 export const percent = (value: number | null) => value == null ? '—' : `${Math.round(value * 100)}%`
 export function remaining(deadline: number, timestamp: number) {
   const delta = deadline - timestamp

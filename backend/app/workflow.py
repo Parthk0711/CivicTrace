@@ -15,7 +15,7 @@ from .ml import similarities
 from .resources import heavy_work
 from .models import Audit, Category, Complaint, Department, Evidence, Notification, Resolution, User, now
 
-CLOSED = ("Citizen Verified", "Supervisor Closed")
+CLOSED = ("Citizen Verified", "Supervisor Closed", "Withdrawn")
 ACTIVE = ("Assigned", "In Progress", "Reopened")
 IMAGE_LIMIT = 4 * 1024 * 1024
 IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
@@ -148,7 +148,9 @@ def decode_image(upload, context=None):
             if context and any(marker in str(source.info.get(key, "")).lower()
                                for key in ("parameters", "Software", "Description", "workflow")
                                for marker in ("stable diffusion", "midjourney", "comfyui", "negative prompt:")):
-                reject("REQUIRES_REVIEW")
+                context[3].append("EDIT_METADATA")
+            if source.format == "JPEG":
+                source.draft("RGB", (1600, 1600))
             source.load()
             source.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
             ImageOps.exif_transpose(source, in_place=True)
@@ -185,7 +187,8 @@ def evidence(session, complaint, uploads, kind, resolution=None, prepared=None):
     from .db import PRODUCTION
     if PRODUCTION and storage != "database":
         raise RuntimeError("Production evidence must use persistent database storage.")
-    for blob, media, sha, phash, when in prepared:
+    for part in prepared:
+        blob, media, sha, phash, when = part[:5]
         warnings, passed = [], ["Supported image type", "Within size limits", "Image decoded"]
         candidates = session.execute(select(Evidence.complaint_id, Evidence.kind, Evidence.sha256, Evidence.phash)
                                      .execution_options(yield_per=200))
@@ -216,14 +219,17 @@ def evidence(session, complaint, uploads, kind, resolution=None, prepared=None):
                   "passed": passed, "warnings": warnings, "timestamp_available": when is not None,
                   "recommendation": "Inspect the original and resolution images together." if warnings else "Review the proposed action and images."}
         if screened:
-            from .seed import illustrative_image
-            if DEMO and sha == hashlib.sha256(illustrative_image()).hexdigest():
-                passed.append("Exact labelled road fixture for the reserved demo citizen")
-                checks["decision"] = "DEMO_FIXTURE"
-            else:
-                checks["performed"].extend(["resolution and exposure", "contrast and sharpness", "TinyCLIP relevance"])
-                passed.append("Citizen photo quality and visual relevance screening")
-                checks["decision"] = "ACCEPTED"
+            info = part[5]
+            checks.update({"category":info["category"], "location":{"ward":complaint.ward,
+                "latitude":complaint.latitude, "longitude":complaint.longitude}, "flags":info["flags"]})
+            warnings.extend(info["flags"])
+            checks["performed"].extend(["resolution and exposure", "contrast and sharpness", "TinyCLIP relevance"])
+            passed.append("Image quality acceptable.")
+            if info["compared"]:
+                checks["performed"].append("Before and after scene comparison")
+            if not info["flags"]:
+                passed.append("Evidence relevant to complaint.")
+            checks["decision"] = "REVIEW" if info["flags"] else "ACCEPTED"
         key = uuid.uuid4().hex
         if storage == "filesystem":
             directory = ROOT / "evidence"
@@ -234,8 +240,20 @@ def evidence(session, complaint, uploads, kind, resolution=None, prepared=None):
                        content=None if storage == "filesystem" else blob, checks=checks)
         session.add(row)
         session.flush()
+        if screened and kind == "before":
+            from .models import OriginalPhoto
+            session.add(OriginalPhoto(evidence_id=row.id,source=part[6]))
         files.append(row)
     return files
+
+def verification_start(session, attempt):
+    # Time spent waiting for a supervisor must not consume the citizen's response window.
+    approvals = session.scalars(select(Audit).where(
+        Audit.complaint_id == attempt.complaint_id, Audit.action == "approve_resolution",
+        Audit.timestamp >= attempt.submitted_at).order_by(Audit.id.desc()))
+    return next((event.timestamp for event in approvals
+                 if event.details.get("resolution_id") == attempt.id), attempt.submitted_at)
+
 
 def latest_resolution(session, complaint):
     return session.scalar(select(Resolution).where(Resolution.complaint_id == complaint.id).order_by(Resolution.id.desc()))
@@ -251,7 +269,7 @@ def transition(session, user, complaint, data, uploads):
         require(user, "citizen")
         from .vision import screen
         prepared = screen(session, user, session.get(Category, complaint.category_id).name,
-                          complaint.title + " " + complaint.description, uploads, before=action == "supplement")
+                          complaint.title + " " + complaint.description, uploads, before=action == "supplement", persist=True)
     if action in ("start", "progress", "note", "clarification", "transfer", "resolution", "recategorize"):
         require(user, "officer")
         if state not in ACTIVE:
@@ -281,16 +299,31 @@ def transition(session, user, complaint, data, uploads):
         elif action == "resolution":
             if not reason or not data.work.strip() or not uploads:
                 raise HTTPException(422, "Provide an action, remarks and at least one photograph.")
-            complaint.officer_id = user.id
+            if complaint.officer_id != user.id:
+                raise HTTPException(403, "Only the assigned officer can propose a resolution.")
+            from .vision import screen
+            prepared = screen(session,user,session.get(Category,complaint.category_id).name,
+                              complaint.title+" "+complaint.description,uploads,resolution=complaint,
+                              review=data.request_review,persist=True)
             attempt = Resolution(complaint_id=complaint.id, officer_id=user.id, action=data.work.strip(), remarks=reason)
             session.add(attempt)
             session.flush()
-            submitted = evidence(session, complaint, uploads, "after", attempt)
+            submitted = evidence(session, complaint, uploads, "after", attempt, prepared)
             details["flagged"] = any(item.checks["warnings"] for item in submitted)
             details["resolution_id"] = attempt.id
-            next_state = "Awaiting Citizen Verification"
+            if any(item.checks["flags"] for item in submitted):
+                next_state = "Resolution review"
+                action = "resolution_review"
+            else:
+                next_state = "Awaiting Citizen Verification"
         elif not reason:
             raise HTTPException(422, "Enter a note or a clarification request.")
+    elif action == "withdraw":
+        require(user, "citizen")
+        if state not in ACTIVE or not reason:
+            raise HTTPException(422,"Provide a reason to withdraw an active complaint.")
+        complaint.closed_at = now()
+        next_state = "Withdrawn"
     elif action in ("accept", "reject"):
         require(user, "citizen")
         if state != "Awaiting Citizen Verification":
@@ -317,16 +350,28 @@ def transition(session, user, complaint, data, uploads):
         require(user, "supervisor")
         if state in CLOSED or not reason:
             raise HTTPException(422, "An open complaint and a reason are required.")
-        if action == "reopen":
-            if state not in ("Disputed", "Awaiting Citizen Verification"):
+        if action == "approve_resolution":
+            if state != "Resolution review":
+                raise HTTPException(409,"No resolution pending supervisor review.")
+            attempt = latest_resolution(session, complaint)
+            details = {"resolution_id":attempt.id, "supervisor_approved":True}
+            audit(session, complaint, "approve_resolution",user,reason,details=details)
+            action = "resolution"
+            next_state = "Awaiting Citizen Verification"
+        elif action == "reopen":
+            if state not in ("Disputed", "Awaiting Citizen Verification", "Resolution review"):
                 raise HTTPException(409, "Only disputed or pending resolutions can be reopened.")
+            if state == "Resolution review":
+                attempt = latest_resolution(session,complaint)
+                attempt.decision, attempt.reason, attempt.decision_at = "returned", reason, now()
+                details["resolution_id"] = attempt.id
             next_state = "Reopened"
         elif action == "close":
             department = session.get(Department, complaint.department_id)
             attempt = latest_resolution(session, complaint)
             eligible = state == "Disputed" or (
                 state == "Awaiting Citizen Verification" and attempt and
-                now() >= attempt.submitted_at + department.verification_hours * 3600
+                now() >= verification_start(session, attempt) + department.verification_hours * 3600
             )
             if not eligible:
                 raise HTTPException(409, "Supervisory closure requires a dispute or an expired verification period.")
@@ -345,7 +390,7 @@ def transition(session, user, complaint, data, uploads):
             complaint.deadline = data.deadline
         else:
             raise HTTPException(422, "Unknown action.")
-    if uploads and action not in ("resolution", "reject", "supplement"):
+    if uploads and data.action not in ("resolution", "reject", "supplement"):
         raise HTTPException(422, "This action cannot attach images.")
     event = audit(session, complaint, action, user, reason, next_state, details)
     notify(session, complaint, event)
@@ -389,9 +434,10 @@ def evaluate_deadlines(session):
             enqueue_reminder(session, complaint, f"deadline-{complaint.id}-{complaint.deadline}", "The resolution deadline is within 24 hours.", ("supervisor",))
         if complaint in waiting:
             attempt = latest.get(complaint.id)
-            if attempt and timestamp >= attempt.submitted_at + 86400:
+            start = verification_start(session, attempt) if attempt else None
+            if start is not None and timestamp >= start + 86400:
                 department = session.get(Department, complaint.department_id)
-                expired = timestamp >= attempt.submitted_at + department.verification_hours * 3600
+                expired = timestamp >= start + department.verification_hours * 3600
                 key = f"verification-{attempt.id}-{'expired' if expired else 'reminder'}"
                 enqueue_reminder(session, complaint, key, "Review the proposed resolution.",
                                  ("supervisor",) if expired else ())

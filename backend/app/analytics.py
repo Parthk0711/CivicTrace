@@ -29,7 +29,7 @@ def public_summary(session, filters):
     departments = dict(session.execute(select(Department.id, Department.name)).all())
     categories = dict(session.execute(select(Category.id, Category.name)).all())
     counts = Counter(row.state for row in rows)
-    closed = [row for row in rows if row.closed_at]
+    closed = [row for row in rows if row.closed_at and row.state!="Withdrawn"]
     by_department = defaultdict(list)
     for row in rows:
         by_department[row.department_id].append(row)
@@ -38,7 +38,7 @@ def public_summary(session, filters):
         if len(group) < MINIMUM:
             continue
         verified = sum(row.state == "Citizen Verified" for row in group)
-        measured = [row for row in group if row.closed_at or row.deadline <= now() + row.demo_offset]
+        measured = [row for row in group if row.state!="Withdrawn" and (row.closed_at or row.deadline <= now() + row.demo_offset)]
         on_time = sum(bool(row.closed_at and row.closed_at + row.demo_offset <= row.deadline) for row in measured)
         performance.append({"department": departments[department_id], "count": len(group), "verified": verified,
                             "verification_rate": verified / len(group), "sla_sample": len(measured),

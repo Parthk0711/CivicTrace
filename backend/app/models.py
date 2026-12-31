@@ -179,3 +179,24 @@ class Outbox(Base):
     created: Mapped[int] = col(default=now)
     result: Mapped[str | None] = col(String(100))
     __table_args__ = (Index("ix_mail_due", "state", "due"),)
+
+class OriginalPhoto(Base):
+    """Private source bytes. Only the metadata-stripped derivative is served."""
+    __tablename__ = "original_photos"
+    evidence_id: Mapped[int] = col(ForeignKey("evidence_records.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[bytes] = col(LargeBinary, deferred=True)
+
+class ProofReview(Base):
+    __tablename__ = "proof_reviews"
+    id: Mapped[int] = col(primary_key=True)
+    citizen_id: Mapped[int] = col(ForeignKey("users.id"))
+    edit_id: Mapped[int | None] = col(ForeignKey("complaints.id"))
+    payload: Mapped[dict] = col(JSON)
+    flags: Mapped[list] = col(JSON)
+    source: Mapped[bytes | None] = col(LargeBinary, deferred=True)
+    preview: Mapped[bytes | None] = col(LargeBinary, deferred=True)
+    created_at: Mapped[int] = col(default=now)
+    decided_by: Mapped[int | None] = col(ForeignKey("users.id"))
+    decision: Mapped[str | None] = col(String(20))
+    note: Mapped[str | None] = col(String(500))
+    decided_at: Mapped[int | None]

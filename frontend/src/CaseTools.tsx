@@ -42,6 +42,7 @@ export function Tracker({row}:{row:Detail}){
     activeWork||verified||pending||closed?work?.timestamp:undefined, pending||verified||closed?proposal?.timestamp:undefined,verified?accepted.timestamp:undefined]
   const remark=last('progress')
   const current=selected??step
+  if(row.state==='Withdrawn')return <section className="panel block"><h2>{t('Withdrawn')}</h2><p>{last('withdraw')?.reason}</p></section>
   return <section className="panel block tracker">
     <div className="panel-title"><h2>{t('Workflow milestones')}</h2><strong>{closed?t('Supervisor Closed'):t(row.state)}</strong></div>
     <p>{t('Percentages show workflow stages, not physical repair progress.')}</p>
@@ -119,7 +120,7 @@ function Viewer({before,after}:{before:Evidence;after:Evidence}){
 
 export function Comparison({row}:{row:Detail}){
   const t=useText()
-  const originals=row.evidence.filter(e=>e.kind==='before')
+  const originals=row.evidence.filter(e=>e.kind==='before').sort((a,b)=>Number(row.prediction?.current_photos?.includes(b.id)||false)-Number(row.prediction?.current_photos?.includes(a.id)||false))
   const repairs=row.evidence.filter(e=>e.kind==='after').reverse()
   const [old,chooseOld]=useState(0),[next,chooseNew]=useState(0)
   if(!row.resolutions.length)return null

@@ -238,3 +238,26 @@ def test_notifications_unaffected_by_optional_mail_failure(client, sent, monkeyp
         assert s.scalar(select(Notification.id).where(Notification.user_id == row.citizen_id,
                         Notification.event_key == f"audit-{event.id}"))
         s.rollback()
+
+def test_verified_proofgate_mail_lifecycle(client,sent,clean_case):
+    from test_workflow import sample
+    credentials,_=signup(client,"proofgate")
+    user=client.post("/api/login",json=credentials).json()
+    citizen={"Authorization":"Bearer "+user["access_token"]}
+    officer=sign_in(client,"officer")
+    data=dict(title="Large road pothole",description="Deep pothole in the road near the school.",
+              address="Market Road",ward="Kothrud",category_id=1)
+    rejected=post_form(client,"/api/complaints",citizen,data,sample("pizza"))
+    assert rejected.status_code==422
+    with Session() as s:
+        assert not s.scalar(select(Outbox.id).where(Outbox.kind=="assigned", Outbox.state=="queued"))
+    row=post_form(client,"/api/complaints",citizen,data,sample("pothole")).json()
+    path=f"/api/complaints/{row['id']}"
+    assert post_form(client,path+"/actions",officer,dict(action="resolution",work="Road repaved",
+        reason="Inspected the asphalt"),sample("road1")).status_code==200
+    assert post_form(client,path+"/actions",citizen,{"action":"accept"}).status_code==200
+    with Session() as s:
+        types=s.scalars(select(Outbox.kind).where(Outbox.state=="queued")).all()
+        assert all(types.count(event)==1 for event in ("assigned","resolution","accept"))
+    assert client.get(path+"/reports/resolution",headers=citizen).content.startswith(b"%PDF")
+    assert sent==[]

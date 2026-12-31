@@ -17,13 +17,13 @@ from .auth import Credentials, Registration, current_user, limited, login, profi
 from .db import DEMO, PRODUCTION, ROOT, Session, database
 from .ml import predict
 from .vision import screen
-from . import turnstile, accounts, mail, reports
+from . import turnstile, accounts, mail, reports, proof
 from .reviews import Review, own_review, save_review, satisfaction
 from .models import Feedback, AdminHistory, Challenge
 from .models import Audit, Category, Complaint, Department, Evidence, Notification, RateLimit, Resolution, Support, User, now
 from .schemas import Action, CategoryInput, DepartmentInput, RoleInput, Submission, Suggestion
 from .workflow import (CLOSED, audit, complaint_code, duplicates, evaluate_deadlines, evidence, lookup,
-                       scope, serialize, submit, transition)
+                       scope, serialize, submit, transition, verification_start)
 
 def sweep(startup=False):
     with Session() as session:
@@ -58,6 +58,7 @@ async def lifespan(_):
 
 app = FastAPI(title="CivicTrace", version="1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
 app.include_router(accounts.router)
+app.include_router(proof.router)
 app.include_router(reports.router)
 origins = [part.strip() for part in os.getenv("ALLOWED_ORIGINS", "").split(",") if part.strip()]
 if origins:
@@ -195,18 +196,18 @@ def complaint_view(session, row):
     return complaint_views(session, [row])[0]
 
 
-def validate_photos(session, user, data, photos):
-    category = session.get(Category, data.category_id)
-    if not category:
-        raise HTTPException(422, "Choose a valid category.")
-    return screen(session, user, category.name, f"{data.title} {data.description}", photos)
-
-
 @app.post("/api/validate-photo")
 def validate_photo(request: Request, payload: str = Form(...), photo: UploadFile = File(...),
-                   previous: list[UploadFile] = File(default=[]), dispute: bool = Form(False),
+                   previous: list[UploadFile] = File(default=[]), dispute: bool = Form(False), resolution_id: int | None = Form(None),
                    session=Depends(database), user=Depends(current_user)):
-    require(user, "citizen")
+    if resolution_id is not None:
+        require(user, "officer")
+        resolution=lookup(session,user,resolution_id)
+        if resolution.officer_id!=user.id or resolution.state not in proof.ACTIVE:
+            raise HTTPException(403,"Assigned officer required.")
+    else:
+        resolution=None
+        require(user, "citizen")
     limited(session, request, f"photo-{user.id}", 100, 900)
     data = Suggestion.model_validate_json(payload)
     category = session.get(Category, data.category_id) if data.category_id else None
@@ -214,7 +215,12 @@ def validate_photo(request: Request, payload: str = Form(...), photo: UploadFile
         raise HTTPException(422, "Choose a valid category.")
     if len(previous) > 3:
         raise HTTPException(422, "TOO_MANY_IMAGES")
-    current = screen(session, user, category.name, data.text, [photo], before=not dispute)[0]
+    context = data.text
+    if resolution:
+        category = session.get(Category,resolution.category_id)
+        context = resolution.title+" "+resolution.description
+    current = screen(session, user, category.name, context, [photo], before=not dispute,
+                     resolution=resolution,review=True)[0]
     if previous:
         from .workflow import file_data
         from .vision import similar
@@ -222,6 +228,10 @@ def validate_photo(request: Request, payload: str = Form(...), photo: UploadFile
             prior = file_data(other)
             if prior[2] == current[2] or similar(prior[3], current[3]):
                 raise HTTPException(422, "REJECTED_REUSE")
+    if current[5]["flags"]:
+        if request.headers.get("X-ProofGate")=="2":
+            return {"status":"REQUIRES_REVIEW","flags":current[5]["flags"]}
+        raise HTTPException(422,"REQUIRES_REVIEW")
     return {"status": "ACCEPTED"}
 
 
@@ -232,11 +242,10 @@ def create_complaint(request: Request, payload: str = Form(...), photos: list[Up
     limited(session, request, f"submit-{user.id}", 20, 3600)
     data = Submission.model_validate_json(payload)
     turnstile.verify(session, data.turnstile_token, "complaint")
-    prepared = validate_photos(session, user, data, photos)
-    prediction = predict(f"{data.title} {data.description}")
-    row = submit(session, user, data.model_dump(exclude={"turnstile_token"}), prediction)
-    evidence(session, row, photos, "before", prepared=prepared)
+    row = proof.intake(session,user,data,photos)
     session.commit()
+    if not row:
+        return JSONResponse({"review": True},status_code=202)
     return complaint_view(session, row)
 
 @app.get("/api/complaints")
@@ -274,7 +283,7 @@ def dashboard(session=Depends(database), user=Depends(current_user)):
     rows = session.scalars(select(Complaint).where(scope(user)).order_by(Complaint.created_at.desc(), Complaint.id.desc())).all()
     views = complaint_views(session, rows)
     states = {name: sum(row.state == name for row in rows) for name in sorted({row.state for row in rows})}
-    closed = [row for row in rows if row.closed_at]
+    closed = [row for row in rows if row.closed_at and row.state!="Withdrawn"]
     active = [row for row in views if row["state"] not in CLOSED]
     own = user.role == "citizen"
     ratings = dict(session.execute(select(Feedback.complaint_id, Feedback.rating).where(
@@ -325,7 +334,7 @@ def complaint_detail(complaint_id: int, session=Depends(database), user=Depends(
     review = own_review(session, row.id) if user.role == "citizen" else None
     attempt = session.scalar(select(Resolution).where(Resolution.complaint_id == row.id)
                              .order_by(Resolution.id.desc()))
-    verification_end = (attempt.submitted_at + session.get(Department, row.department_id).verification_hours * 3600
+    verification_end = (verification_start(session, attempt) + session.get(Department, row.department_id).verification_hours * 3600
                         if attempt and row.state == "Awaiting Citizen Verification" else None)
     return {**complaint_view(session, row), "verification_end": verification_end, "feedback": serialize(review) if review and review.citizen_id == user.id else None,
             "timeline": [serialize(event) for event in session.scalars(select(Audit).where(Audit.complaint_id == row.id, Audit.action != "note" if user.role == "citizen" else True).order_by(Audit.id))],
@@ -342,8 +351,10 @@ def feedback(complaint_id: int, data: Review, request: Request, session=Depends(
 
 
 @app.post("/api/complaints/{complaint_id}/actions")
-def complaint_action(complaint_id: int, payload: str = Form(...), photos: list[UploadFile] = File(default=[]),
+def complaint_action(complaint_id: int, request: Request, payload: str = Form(...), photos: list[UploadFile] = File(default=[]),
                      session=Depends(database), user=Depends(current_user)):
+    if photos:
+        limited(session,request,f"evidence-{user.id}",40,3600)
     lookup(session, user, complaint_id)
     evaluate_deadlines(session)
     row = lookup(session, user, complaint_id, lock=True)

@@ -31,6 +31,21 @@ def client():
         yield test_client
     engine.dispose()
 
+@pytest.fixture
+def clean_case(client):
+    """Each real-photo workflow needs a pristine evidence ledger for duplicate checks."""
+    import sqlite3
+    snapshot = sqlite3.connect(':memory:')
+    with engine.connect() as connection:
+        connection.connection.driver_connection.backup(snapshot)
+    try:
+        yield
+    finally:
+        with engine.connect() as connection:
+            snapshot.backup(connection.connection.driver_connection)
+        snapshot.close()
+
+
 
 @pytest.fixture(autouse=True)
 def isolate_limits(client):
