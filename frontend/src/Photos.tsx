@@ -107,7 +107,8 @@ export function ProofCard({code,officer,flags}:{code?:string;officer:boolean;fla
     :review?(officer?'Additional Review Required':'Additional Verification Required')
     :code==='REJECTED_DUPLICATE'?'Duplicate Evidence Detected'
     :mismatch?'Evidence Does Not Match Complaint'
-    :code==='REJECTED_TOO_DARK'||code==='VALIDATION_UNAVAILABLE'?'Unable to Verify Image'
+    :code==='VALIDATION_UNAVAILABLE'?'Verification temporarily unavailable'
+    :code==='REJECTED_TOO_DARK'?'Unable to Verify Image'
     :['REJECTED_LOW_QUALITY','REJECTED_LOW_RESOLUTION','REJECTED_BLURRY','REJECTED_OVEREXPOSED'].includes(code)?'Image Quality Insufficient'
     :officer?'Resolution Evidence Rejected':'Image Verification Failed'
   return <section role={code&&!ok?'alert':'status'} className={'proof-card '+color}>
@@ -115,7 +116,7 @@ export function ProofCard({code,officer,flags}:{code?:string;officer:boolean;fla
     <div><small>{t(officer?'ProofGate — Resolution Evidence Verification':'CivicTrace AI — Powered by ProofGate')}</small>
       <h3>{t(heading)}</h3>
       {!code?<p>{t('Checking quality, visible context and evidence history.')}</p>
-      :ok?<><ul>{['Image quality acceptable.','Evidence relevant to complaint.',...officer?['No exact duplicate detected.','Ready for citizen verification.']:['Category consistent with photograph.']].map(s=><li key={s}><CheckCircle2 size={15}/>{t(s)}</li>)}</ul>
+      :ok?<><ul>{['Image quality acceptable.',officer?'Evidence relevant to complaint.':'Evidence matches the reported issue.',...officer?['No exact duplicate detected.','Ready for citizen verification.']:['Category consistent with photograph.']].map(s=><li key={s}><CheckCircle2 size={15}/>{t(s)}</li>)}</ul>
       <p>{t('Visual screening cannot confirm location, authenticity or completed work.')}</p></>
       :mismatch?<p>{t('PHOTO_MISMATCH')} <b>{t(groups[code.slice('REJECTED_CATEGORY_'.length)])}</b></p>
       :<p>{t(review?(officer?'REVIEW_AFTER':'REVIEW_PHOTO'):officer&&code==='REJECTED_IRRELEVANT'?'UNRELATED_AFTER':code)}</p>}
