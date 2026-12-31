@@ -226,3 +226,9 @@ textarea { resize: vertical; }
 @media(prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
 }
+.location-pin { border: 3px solid white; background: #08766b; border-radius: 50%; box-shadow: 0 0 0 2px #064e49, 0 3px 8px #0006; }
+.location-map .leaflet-control-attribution { color: #172536; background: #fffffff2; }
+.location-map .leaflet-control-attribution a { color: #035980; }
+.notice.map-fallback { flex-wrap: wrap; gap: 12px; }
+.map-fallback p { flex: 1 1 320px; margin: 0; }
+.map-fallback button { flex-shrink: 0; white-space: nowrap; }

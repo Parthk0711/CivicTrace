@@ -67,7 +67,8 @@ function Wizard({existing}:{existing:Detail|null}) {
       .catch(e=>{if(!controller.signal.aborted)setPrior({key,status:e.message,flags:[]})})
     return ()=>controller.abort()
   },[recheck,step,key,existing])
-  const review=manual||reviewText||checks.review||priorStatus==='REQUIRES_REVIEW'
+  const verified = files.length ? !checks.blocked : priorStatus === "ACCEPTED"
+  const review=(manual && !verified)||reviewText||checks.review||priorStatus==='REQUIRES_REVIEW'
   const blocked=checks.hardBlocked || (recheck&&priorStatus!=='REQUIRES_REVIEW'&&priorStatus!=='ACCEPTED') || (review && (reason.trim().length<12||files.length>1)) ||
     (!!verdict?.required&&!files.length&&!retained&&!review)
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
@@ -80,7 +81,7 @@ function Wizard({existing}:{existing:Detail|null}) {
     if (['category_id','title','description'].includes(key)) {setSuggestion(null);setDecision(null);toggle(false)}
     setForm(previous => ({ ...previous, [key]: value }))
   }
-  function pick(latitude: number, longitude: number) { setForm(previous => ({ ...previous, latitude, longitude })) }
+  function pick(latitude: number, longitude: number) { setError(''); setForm(previous => ({ ...previous, latitude, longitude })) }
   async function suggest() {
     if (form.title.trim().length < 4 || form.description.trim().length < 10) {
       setError('Enter all required fields.')
@@ -171,15 +172,15 @@ function Wizard({existing}:{existing:Detail|null}) {
       <label>Optional map location<span className="muted">Click the map or enter coordinates manually.</span></label>
       <Suspense fallback={<Loading/>}><LocationMap latitude={form.latitude} longitude={form.longitude} onPick={pick}/></Suspense>
       <div className="split-form"><label>Latitude<input type="number" step="any" min="-90" max="90" value={form.latitude ?? ''} onChange={event => set('latitude', event.target.value === '' ? null : +event.target.value)}/></label><label>Longitude<input type="number" step="any" min="-180" max="180" value={form.longitude ?? ''} onChange={event => set('longitude', event.target.value === '' ? null : +event.target.value)}/></label></div>
-      <button className="button secondary" type="button" onClick={() => navigator.geolocation ? navigator.geolocation.getCurrentPosition(position => pick(position.coords.latitude, position.coords.longitude), () => setError('Location permission was unavailable. Enter the address manually.')) : setError('This browser does not provide geolocation.')}><LocateFixed size={17}/> Use my location</button></>}
+      <button className="button secondary" type="button" onClick={() => navigator.geolocation ? navigator.geolocation.getCurrentPosition(position => pick(position.coords.latitude, position.coords.longitude), () => setError('Location permission was unavailable. Enter the address manually.'), {timeout:10000}) : setError('This browser does not provide geolocation.')}><LocateFixed size={17}/> Use My Location</button></>}
     {step === 2 && <><p>{t(retained?'EDIT_KEEP':verdict?.required?'PHOTO_REQUIRED':'PHOTO_POLICY')}</p>
       <small>{t('SOURCE_NOTICE')}</small>
       {recheck&&<ProofCard code={priorStatus} flags={prior?.flags||[]} officer={false}/>}
       <Photos files={files} onChange={checks.change} checks={checks} onDetails={()=>setStep(0)}/>
-      {requestReview}</>}
+      {(!verified || reviewText) && requestReview}</>}
     {step === 3 && <><dl className="review-list"><dt>{t('Title')}</dt><dd>{form.title}</dd><dt>{t('Description')}</dt><dd>{form.description}</dd><dt>{t('Address')}</dt><dd>{form.address} · {form.ward}</dd><dt>{t('Category')}</dt><dd>{category?.name}</dd><dt>Department</dt><dd>{department?.name}</dd><dt>Estimated deadline</dt><dd>{review?'—':existing?date(existing.deadline):suggestion?.deadline ? date(suggestion.deadline) : department ? `${department.sla_hours} hours from submission` : '—'}</dd><dt>{t('Photographs')}</dt><dd>{files.length||(retained?t('EDIT_KEEP'):0)}</dd></dl>{review&&<p className="notice">{t('REVIEW_RULE')} · {reason}</p>}
      {suggestion && suggestion.matches.length > 0 && <div className="notice duplicate-list"><strong>Potential duplicate complaints</strong>{suggestion.matches.map(match => <div key={match.id}><div><b>{match.reference}</b><small>{match.reasons.join(' · ')}</small></div><button type="button" className="button secondary compact" disabled={supported.includes(match.id)} onClick={() => support(match.id)}>{supported.includes(match.id) ? 'Supported' : 'Support existing report'}</button></div>)}</div>}</>}
     {step === 3 && !existing && <Challenge action="complaint" challenge={challenge}/>}
-    <div className="form-footer">{step > 0 && <button className="button secondary" type="button" disabled={busy} onClick={() => { setError(''); challenge.reset(); setStep(step - 1) }}><ArrowLeft size={17}/>{t('Back')}</button>}<button className="button primary" type="submit" disabled={busy || !catalog || (step >= 2 && blocked) || (step === 3 && !existing && !challenge.ready)}>{busy ? t('Working…') : step === 3 ? t(review?'Request manual review':existing?'Save changes':'Submit complaint') : t('Next')}<ArrowRight size={17}/></button></div>
+    <div className="form-footer">{step > 0 && <button className="button secondary" type="button" disabled={busy} onClick={() => { setError(''); challenge.reset(); setStep(step - 1) }}><ArrowLeft size={17}/>{t('Back')}</button>}<button className="button primary" type="submit" disabled={busy || !catalog || (step >= 2 && blocked) || (step === 3 && !existing && !challenge.ready)}>{busy ? t('Working…') : step === 3 ? t(review?'Request manual review':existing?'Save changes':'Submit complaint') : t(step === 2 ? 'Continue' : 'Next')}<ArrowRight size={17}/></button></div>
     </form></div>
 }

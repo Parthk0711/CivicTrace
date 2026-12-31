@@ -73,6 +73,10 @@ def test_real_photos(client, clean_case,monkeypatch):
         assert preview(client,citizen,sample(bad)).status_code==422
     assert preview(client,citizen,sample("pizza"),3,"Broken water pipe").status_code==422
     assert preview(client,citizen,sample("garbage")).json()["detail"]=="REJECTED_CATEGORY_GARBAGE"
+    for name in ("road1", "road2", "roadwork", "cracks"):
+        result = preview(client, citizen, sample(name)).json()
+        assert result["status"] == "REQUIRES_REVIEW"
+        assert "DEFECT_UNCLEAR" in result["flags"]
     before=snapshot()
     for body,blob in [(DATA,None),(DATA,sample("pizza")),(dict(DATA,category_id=2),sample("pothole")),
                      (dict(DATA,title="Testing testing",validation="ACCEPTED"),sample("pothole")),
