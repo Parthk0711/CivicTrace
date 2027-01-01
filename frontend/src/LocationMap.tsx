@@ -60,7 +60,8 @@ export default function LocationMap(props: Point & { onPick: (lat: number, lng: 
     if (failed || !element.current) return
     const node = element.current
     const start = coordinates(latest.current)
-    const view = L.map(node, { scrollWheelZoom: false, worldCopyJump: true })
+    // The wizard can unmount this map before Leaflet's delayed zoom callback.
+    const view = L.map(node, { scrollWheelZoom: false, worldCopyJump: true, zoomAnimation: false })
       .setView(start || [18.5204, 73.8567], start ? 14 : 12)
     map.current = view
     let stopped = false
