@@ -297,3 +297,17 @@ legend{font-weight:650;margin-bottom:6px}
  .proof-comparison .drop-area>svg{display:none}
  .proof-comparison .drop-area .action-buttons{gap:5px}
 }
+
+.map-frame,.map-fallback{position:relative;isolation:isolate;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.map-frame .location-map{height:clamp(248px,34vh,340px)}
+.location-map .leaflet-tile{visibility:hidden}
+.location-map .leaflet-tile-loaded{visibility:visible}
+.map-cover,.map-fallback{display:grid;align-content:center;justify-items:center;gap:12px;padding:20px;text-align:center;background:#f1f7f7;color:#25444a}
+.map-cover{position:absolute;inset:0;z-index:2}
+.map-fallback p{margin:0;max-width:46ch}
+[data-theme=dark] :is(.map-cover,.map-fallback){background:#192e37;color:#dcf4f4}
+.location-map .location-pin{background:#087365;border:4px solid white;border-radius:50%;box-shadow:0 0 0 2px #075c53,0 3px 9px #003d3670;cursor:grab}
+.location-map .location-pin:active{cursor:grabbing}
+.location-map .leaflet-control-attribution{background:#fffe;color:#263547;font-size:11px;line-height:1.5;max-width:100%;white-space:normal}
+.location-map .leaflet-control-attribution a{color:#075a74;text-decoration:underline}
+.location-map .leaflet-control-zoom a{background:white;color:#132634}

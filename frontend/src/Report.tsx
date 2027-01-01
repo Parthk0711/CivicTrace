@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useMemo, useContext, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Camera, Check, LocateFixed, Sparkles } from 'lucide-react'
 import { Photos, usePhotos, ProofCard } from './Photos'
 import { Challenge, useChallenge } from './Challenge'
@@ -6,7 +6,18 @@ import { useSearchParams, useNavigate } from 'react-router-dom'
 import { api, date, multipart, type Catalog, type Complaint, type Detail } from './api'
 import { AppContext, ErrorText, Loading, useData, useText } from './ui'
 
-const LocationMap = lazy(() => import('./LocationMap'))
+type MapProps = React.ComponentProps<typeof import('./LocationMap').default>
+function OptionalMap(props: MapProps) {
+  const t = useText()
+  const [attempt, retry] = useState(0)
+  const MapView = useMemo(() => lazy(() => import('./LocationMap').catch(() => ({
+    default: () => <div className="map-fallback" role="status">
+      <p>{t('Map temporarily unavailable. You can still enter your location manually or use your current location.')}</p>
+      <button type="button" className="button secondary" onClick={() => retry(n => n+1)}>{t('Retry Map')}</button>
+    </div>
+  }))), [attempt])
+  return <Suspense fallback={<Loading/>}><MapView {...props}/></Suspense>
+}
 const steps = ['Describe the issue', 'Provide location', 'Upload evidence', 'Review and submit']
 type Suggestion = { category_id: number | null; confidence: number; category: string; department: string | null; deadline: number | null; needs_review: boolean; matches: { id: number; reference: string; similarity: number; reasons: string[] }[] }
 const initial = { title: '', description: '', category_id: 0, priority: 'Routine', address: '', ward: '', latitude: null as number | null, longitude: null as number | null }
@@ -67,8 +78,8 @@ function Wizard({existing}:{existing:Detail|null}) {
       .catch(e=>{if(!controller.signal.aborted)setPrior({key,status:e.message,flags:[]})})
     return ()=>controller.abort()
   },[recheck,step,key,existing])
-  const verified = files.length ? !checks.blocked : priorStatus === "ACCEPTED"
-  const review=(manual && !verified)||reviewText||checks.review||priorStatus==='REQUIRES_REVIEW'
+  const verifiedPhoto = recheck ? priorStatus === 'ACCEPTED' : files.length > 0 && !checks.blocked
+  const review=(!verifiedPhoto && manual)||reviewText||checks.review||priorStatus==='REQUIRES_REVIEW'
   const blocked=checks.hardBlocked || (recheck&&priorStatus!=='REQUIRES_REVIEW'&&priorStatus!=='ACCEPTED') || (review && (reason.trim().length<12||files.length>1)) ||
     (!!verdict?.required&&!files.length&&!retained&&!review)
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
@@ -78,10 +89,38 @@ function Wizard({existing}:{existing:Detail|null}) {
   const payload = { text: `${form.title} ${form.description}`, category_id: form.category_id || null, ward: form.ward, latitude: form.latitude, longitude: form.longitude }
   const set = <K extends keyof typeof initial>(key: K, value: (typeof initial)[K]) => {
     setError('')
+    if (key === 'latitude' || key === 'longitude') cancelGeo()
     if (['category_id','title','description'].includes(key)) {setSuggestion(null);setDecision(null);toggle(false)}
     setForm(previous => ({ ...previous, [key]: value }))
   }
-  function pick(latitude: number, longitude: number) { setError(''); setForm(previous => ({ ...previous, latitude, longitude })) }
+  const geoRequest = useRef(0)
+  const [locating, setLocating] = useState(false)
+  function cancelGeo() {
+    geoRequest.current++
+    setLocating(false)
+  }
+  useEffect(() => { if (step !== 1) cancelGeo() }, [step])
+  function pick(latitude: number, longitude: number) {
+    cancelGeo()
+    setError('')
+    setForm(previous => ({ ...previous, latitude, longitude }))
+  }
+  function locate() {
+    const request = ++geoRequest.current
+    setError('')
+    setLocating(true)
+    function unavailable() {
+      if (request !== geoRequest.current) return
+      setLocating(false)
+      setError('Location unavailable. Enter your address manually or select a point on the map.')
+    }
+    try {
+      if (!navigator.geolocation) return unavailable()
+      navigator.geolocation.getCurrentPosition(({coords}) => {
+        if (request === geoRequest.current) pick(+coords.latitude.toFixed(6), +coords.longitude.toFixed(6))
+      }, unavailable, {timeout: 10000, maximumAge: 30000})
+    } catch { unavailable() }
+  }
   async function suggest() {
     if (form.title.trim().length < 4 || form.description.trim().length < 10) {
       setError('Enter all required fields.')
@@ -169,15 +208,15 @@ function Wizard({existing}:{existing:Detail|null}) {
       <div className="split-form"><label>{t('Category')}<select value={form.category_id || ''} onChange={event => set('category_id', +event.target.value)} required><option value="">{t('Choose a category')}</option>{catalog?.categories.map(item => <option value={item.id} key={item.id}>{t(item.name)}</option>)}</select></label><label>{t('Priority')}<select value={form.priority} onChange={event => set('priority', event.target.value)}><option>Routine</option><option>Urgent</option></select></label></div>
       <p className="proof-hint"><Camera size={19}/>{t(verdict?.required?'PHOTO_REQUIRED':'PHOTO_POLICY')}</p></>}
     {step === 1 && <><label>{t('Address')}<input value={form.address} onChange={event => set('address', event.target.value)} required minLength={3} maxLength={300}/></label><label>{t('Ward or locality')}<input value={form.ward} onChange={event => set('ward', event.target.value)} required minLength={2} maxLength={100}/></label>
-      <label>Optional map location<span className="muted">Click the map or enter coordinates manually.</span></label>
-      <Suspense fallback={<Loading/>}><LocationMap latitude={form.latitude} longitude={form.longitude} onPick={pick}/></Suspense>
-      <div className="split-form"><label>Latitude<input type="number" step="any" min="-90" max="90" value={form.latitude ?? ''} onChange={event => set('latitude', event.target.value === '' ? null : +event.target.value)}/></label><label>Longitude<input type="number" step="any" min="-180" max="180" value={form.longitude ?? ''} onChange={event => set('longitude', event.target.value === '' ? null : +event.target.value)}/></label></div>
-      <button className="button secondary" type="button" onClick={() => navigator.geolocation ? navigator.geolocation.getCurrentPosition(position => pick(position.coords.latitude, position.coords.longitude), () => setError('Location permission was unavailable. Enter the address manually.'), {timeout:10000}) : setError('This browser does not provide geolocation.')}><LocateFixed size={17}/> Use My Location</button></>}
+      <label> {t('Optional location map')}<span className="muted">{t('Click the map, drag the pin or enter coordinates manually.')}</span></label>
+      <OptionalMap latitude={form.latitude} longitude={form.longitude} onPick={pick}/>
+      <div className="split-form"><label>{t('Latitude')}<input type="number" step="any" min="-90" max="90" value={form.latitude ?? ''} onChange={event => set('latitude', event.target.value === '' ? null : +event.target.value)}/></label><label>{t('Longitude')}<input type="number" step="any" min="-180" max="180" value={form.longitude ?? ''} onChange={event => set('longitude', event.target.value === '' ? null : +event.target.value)}/></label></div>
+      <button className="button secondary" type="button" disabled={locating} onClick={locate}><LocateFixed size={17}/> {t(locating?'Locating…':'Use My Location')}</button></>}
     {step === 2 && <><p>{t(retained?'EDIT_KEEP':verdict?.required?'PHOTO_REQUIRED':'PHOTO_POLICY')}</p>
       <small>{t('SOURCE_NOTICE')}</small>
       {recheck&&<ProofCard code={priorStatus} flags={prior?.flags||[]} officer={false}/>}
       <Photos files={files} onChange={checks.change} checks={checks} onDetails={()=>setStep(0)}/>
-      {(!verified || reviewText) && requestReview}</>}
+      {(!verifiedPhoto || reviewText) && requestReview}</>}
     {step === 3 && <><dl className="review-list"><dt>{t('Title')}</dt><dd>{form.title}</dd><dt>{t('Description')}</dt><dd>{form.description}</dd><dt>{t('Address')}</dt><dd>{form.address} · {form.ward}</dd><dt>{t('Category')}</dt><dd>{category?.name}</dd><dt>Department</dt><dd>{department?.name}</dd><dt>Estimated deadline</dt><dd>{review?'—':existing?date(existing.deadline):suggestion?.deadline ? date(suggestion.deadline) : department ? `${department.sla_hours} hours from submission` : '—'}</dd><dt>{t('Photographs')}</dt><dd>{files.length||(retained?t('EDIT_KEEP'):0)}</dd></dl>{review&&<p className="notice">{t('REVIEW_RULE')} · {reason}</p>}
      {suggestion && suggestion.matches.length > 0 && <div className="notice duplicate-list"><strong>Potential duplicate complaints</strong>{suggestion.matches.map(match => <div key={match.id}><div><b>{match.reference}</b><small>{match.reasons.join(' · ')}</small></div><button type="button" className="button secondary compact" disabled={supported.includes(match.id)} onClick={() => support(match.id)}>{supported.includes(match.id) ? 'Supported' : 'Support existing report'}</button></div>)}</div>}</>}
     {step === 3 && !existing && <Challenge action="complaint" challenge={challenge}/>}

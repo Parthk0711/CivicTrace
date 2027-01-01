@@ -157,3 +157,18 @@ def test_resolution_review(client,clean_case):
     assert post_form(client,path,citizen,{"action":"reject","reason":"Still broken"}).json()["state"]=="Disputed"
     assert post_form(client,path,supervisor,{"action":"reopen","reason":"Please repair"}).status_code==200
     assert post_form(client,path,officer,proposal,photo).status_code==422
+
+
+def test_cavity_photos_and_unavailable_model(client, clean_case, monkeypatch):
+    from app import vision
+    citizen = sign_in(client, "citizen")
+    for scene in ("pothole", "asphalt-hole"):
+        assert preview(client, citizen, sample(scene)).json()["status"] == "ACCEPTED"
+
+    def unavailable():
+        raise RuntimeError("image model unavailable")
+
+    monkeypatch.setattr(vision, "encoder", unavailable)
+    response = preview(client, citizen, sample("pothole"))
+    assert response.status_code == 503
+    assert response.json()["detail"] == "VALIDATION_UNAVAILABLE"

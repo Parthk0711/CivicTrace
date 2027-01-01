@@ -1,5 +1,15 @@
 // English lookup key, Marathi, Hindi. API codes include an English display string.
 export const messages = [
+["Optional location map","ऐच्छिक स्थान नकाशा","वैकल्पिक स्थान नक्शा"],
+["Selected location","निवडलेले स्थान","चुना हुआ स्थान"],
+["Click the map, drag the pin or enter coordinates manually.","नकाशावर क्लिक करा, पिन हलवा किंवा निर्देशांक भरा.","नक्शे पर क्लिक करें, पिन खींचें या निर्देशांक भरें।"],
+["Latitude","अक्षांश","अक्षांश"],["Longitude","रेखांश","देशांतर"],
+["Use My Location","माझे स्थान वापरा","मेरे स्थान का उपयोग करें"],
+["Locating…","स्थान शोधत आहे…","स्थान ढूँढ रहे हैं…"],
+["Loading map…","नकाशा लोड होत आहे…","नक्शा लोड हो रहा है…"],
+["Map temporarily unavailable. You can still enter your location manually or use your current location.","नकाशा सध्या उपलब्ध नाही. स्थान स्वतः भरा किंवा सध्याचे स्थान वापरा.","नक्शा अभी उपलब्ध नहीं है। स्थान खुद भरें या अपने वर्तमान स्थान का उपयोग करें।"],
+["Retry Map","नकाशा पुन्हा उघडा","नक्शा फिर खोलें"],
+["Location unavailable. Enter your address manually or select a point on the map.","स्थान मिळाले नाही. पत्ता भरा किंवा नकाशावर निवडा.","स्थान उपलब्ध नहीं है। पता भरें या नक्शे पर चुनें।"],
  ["RATE_LIMITED","खूप विनंत्या. थोड्या वेळाने पुन्हा प्रयत्न करा.","बहुत अधिक अनुरोध। थोड़ी देर बाद फिर प्रयास करें।","Too many checks. Please retry later."],
 ["INVALID_COMPLAINT","खरी नागरी समस्या नोंदवा. परिसरातील समस्या स्पष्ट करा.","कृपया अपने आसपास की वास्तविक नागरिक समस्या का वर्णन करें।","Invalid complaint. Please describe a genuine civic issue affecting your surroundings."],
 ["DETAILS_NEEDED","समस्या, ठिकाण किंवा परिणाम स्पष्ट करा.","समस्या, स्थान या लोगों पर प्रभाव के बारे में अधिक जानकारी दें।","Please provide more details about the issue, its location or how it affects people."],

@@ -19,3 +19,4 @@ These are offline test inputs, never evidence for a real case. Images are unmodi
 - [dog.jpg](https://commons.wikimedia.org/wiki/File:Labrador_dog.jpg) — Karen Arnold, [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
 - [room.jpg](https://commons.wikimedia.org/wiki/File:Empty_classroom.jpg) — Onderwijsgek, [CC BY-SA 3.0 nl](https://creativecommons.org/licenses/by-sa/3.0/nl/)
 - [classroom.jpg](https://commons.wikimedia.org/wiki/File:Classroom_waldorf_0001.jpg) — Will Merydith's photostream, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/)
+- [asphalt-hole.jpg](https://commons.wikimedia.org/wiki/File:Pothole_in_an_asphalt_pavement.jpg) — Frankie Fouganthin, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), unmodified Commons thumbnail.

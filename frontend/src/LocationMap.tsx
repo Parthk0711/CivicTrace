@@ -1,107 +1,146 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { useText } from './ui'
 
-// A 403 response can itself be a decodable PNG. Check HTTP status before
-// attaching any pixels. Keep the document's no-referrer policy everywhere else.
+// Browsers can render a valid PNG even when its HTTP status is 403. Fetch
+// once, check status before decoding, and use the normal browser HTTP cache.
 class StreetTiles extends L.GridLayer {
-  private requests = new Map<HTMLElement, AbortController>()
+  private pending = new WeakMap<HTMLElement, AbortController>()
 
-  constructor() {
-    super({
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-      maxZoom: 19, updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1,
-    })
-    this.on('tileunload', ({ tile }) => this.requests.get(tile)?.abort())
-  }
-
-  protected createTile({ z, x, y }: L.Coords, done: L.DoneCallback) {
+  protected createTile(coords: L.Coords, done: L.DoneCallback) {
     const tile = document.createElement('img')
     tile.alt = ''
     const controller = new AbortController()
-    this.requests.set(tile, controller)
-    const timeout = window.setTimeout(() => controller.abort(), 12000)
-    const load = async () => {
-      const response = await fetch(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, {
-        referrerPolicy: 'strict-origin', credentials: 'omit', signal: controller.signal,
+    this.pending.set(tile, controller)
+    const { x, y, z } = coords
+    const url = 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png'
+    void fetch(url, { referrerPolicy: 'strict-origin', credentials: 'omit', signal: controller.signal })
+      .then(async response => {
+        if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/png') throw new Error('Tile unavailable')
+        const blob = await response.blob()
+        if (controller.signal.aborted) return
+        const src = URL.createObjectURL(blob)
+        try {
+          tile.src = src
+          await tile.decode()
+          if (!controller.signal.aborted) done(undefined, tile)
+        } finally {
+          URL.revokeObjectURL(src)
+        }
+      }).catch(error => {
+        if (!controller.signal.aborted) done(error, tile)
       })
-      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/png') throw new Error('Map unavailable')
-      const url = URL.createObjectURL(await response.blob())
-      try {
-        tile.src = url
-        await tile.decode()
-        done(undefined, tile)
-      } finally { URL.revokeObjectURL(url) }
-    }
-    void load().catch(error => {
-      if (tile.isConnected) done(error, tile)
-    }).finally(() => {
-      window.clearTimeout(timeout)
-      this.requests.delete(tile)
-    })
     return tile
   }
 
+  cancel(tile: HTMLElement) {
+    this.pending.get(tile)?.abort()
+  }
 }
 
-type Props = { latitude: number | null; longitude: number | null; onPick: (lat: number, lng: number) => void }
-function point({latitude, longitude}: Props): L.LatLngTuple | null {
+type Point = { latitude: number | null; longitude: number | null }
+function coordinates({ latitude, longitude }: Point): L.LatLngTuple | null {
   return latitude != null && longitude != null && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
     ? [latitude, longitude] : null
 }
 
-export default function LocationMap(props: Props) {
+export default function LocationMap(props: Point & { onPick: (lat: number, lng: number) => void }) {
+  const t = useText()
   const element = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const marker = useRef<L.Marker | null>(null)
   const latest = useRef(props)
   latest.current = props
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const pinLabel = t('Selected location')
+
   useEffect(() => {
     if (failed || !element.current) return
-    const selected = point(latest.current)
-    const view = L.map(element.current, { scrollWheelZoom: false }).setView(selected ?? [18.5204, 73.8567], selected ? 14 : 12)
+    const node = element.current
+    const start = coordinates(latest.current)
+    const view = L.map(node, { scrollWheelZoom: false, worldCopyJump: true })
+      .setView(start || [18.5204, 73.8567], start ? 14 : 12)
     map.current = view
-    const tiles = new StreetTiles()
-    tiles.once('tileerror', () => setFailed(true)).addTo(view)
-    view.on('click', ({ latlng }) => pick(latlng))
-    const resize = new ResizeObserver(() => view.invalidateSize({ pan: false }))
-    resize.observe(element.current)
+    let stopped = false
+    let timeout: number | undefined
+    function fail() {
+      if (stopped) return
+      stopped = true
+      node.style.visibility = 'hidden'
+      setFailed(true)
+    }
+    function waitForTiles() {
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(fail, 12000)
+    }
+    const tiles = new StreetTiles({
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap contributors</a>',
+      maxZoom: 19, updateWhenIdle: true,
+      updateWhenZooming: false, keepBuffer: 1
+    })
+    tiles.on('tileunload', event => tiles.cancel(event.tile))
+    tiles.on('loading', waitForTiles).on('tileerror', fail).on('load', () => {
+      window.clearTimeout(timeout)
+      if (!stopped) setLoading(false)
+    })
+    function choose(point: L.LatLng) {
+      const p = point.wrap()
+      latest.current.onPick(Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6)))
+    }
+    view.on('click', ({ latlng }) => choose(latlng))
+    const resize = new ResizeObserver(() => { if (!stopped) view.invalidateSize({ pan: false }) })
+    resize.observe(node)
+    // Defer the first request until layout settles, including React's development remount.
+    const frame = requestAnimationFrame(() => {
+      if (!stopped) {
+        waitForTiles()
+        tiles.addTo(view)
+      }
+    })
     return () => {
+      stopped = true
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timeout)
       resize.disconnect()
-      tiles.off('tileerror')
       view.remove()
+      tiles.off()
       map.current = null
       marker.current = null
     }
   }, [failed])
 
-  function pick(pos: L.LatLng) {
-    latest.current.onPick(Number(pos.lat.toFixed(6)), Number(pos.wrap().lng.toFixed(6)))
-  }
   useEffect(() => {
     const view = map.current
     if (!view) return
-    const location = point(latest.current)
-    if (!location) {
+    const point = coordinates(latest.current)
+    if (!point) {
       marker.current?.remove()
       marker.current = null
       return
     }
     if (!marker.current) {
-      const pin = L.marker(location, {
-        draggable: true, title: 'Selected location',
-        icon: L.divIcon({ className: 'location-pin', iconSize: [22, 22] }),
+      const pin = L.marker(point, {
+        draggable: true, title: pinLabel, alt: pinLabel,
+        icon: L.divIcon({ className: 'location-pin', iconSize: [26, 26], iconAnchor: [13, 13] })
       }).addTo(view)
-      pin.on('dragend', () => pick(pin.getLatLng()))
+      pin.on('dragend', () => {
+        const p = pin.getLatLng().wrap()
+        latest.current.onPick(Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6)))
+      })
       marker.current = pin
     }
-    marker.current.setLatLng(location)
-    if (!view.getBounds().contains(location)) view.setView(location, 14)
-  }, [props.latitude, props.longitude, failed])
-  if (failed) return <div className="notice map-fallback" role="status">
-    <p>Map temporarily unavailable. You can still enter your location manually or use your current location.</p>
-    <button className="button secondary" type="button" onClick={() => setFailed(false)}>Retry Map</button>
+    marker.current.setLatLng(point)
+    if (!view.getBounds().contains(point)) view.panTo(point, { animate: false })
+  }, [props.latitude, props.longitude, failed, pinLabel])
+
+  if (failed) return <div className="map-fallback" role="status">
+    <p>{t('Map temporarily unavailable. You can still enter your location manually or use your current location.')}</p>
+    <button className="button secondary compact" type="button" onClick={() => { setLoading(true); setFailed(false) }}>{t('Retry Map')}</button>
   </div>
-  return <div ref={element} className="location-map" aria-label="Optional location map" />
+  return <div className="map-frame" aria-busy={loading}>
+    <div ref={element} className="location-map" aria-label={t('Optional location map')} />
+    {loading && <div className="map-cover" role="status">{t('Loading map…')}</div>}
+  </div>
 }

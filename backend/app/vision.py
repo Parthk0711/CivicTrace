@@ -58,14 +58,20 @@ def scores(image):
     values = vectors @ embedding
     if not np.isfinite(values).all():
         raise ValueError("Invalid visual embedding")
-    # Frozen prompt order in scripts/prepare_vision.py. The third repair
-    # phrase contains "pothole" and often wins even for open cavities.
+    result = {"embedding": embedding, **{str(label): float(values[labels == label].max()) for label in np.unique(labels)}}
+    # Retain the earlier two-view evidence check. Keep its background
+    # separate from the new intact-road prompt group.
     resurfaced, smooth, _patch, asphalt, repaved = values[labels == "clear_roads"]
     _, _, damaged, _ = values[labels == "roads"]
-    return {"embedding": embedding, "damaged_street": float(damaged),
-            "hole_consensus": float(np.median(values[labels == "hole"])),
-            "intact": float(max(resurfaced, smooth, asphalt, repaved)),
-            **{str(label): float(values[labels == label].max()) for label in np.unique(labels)}}
+    result.update(damaged_street=float(damaged),
+                  hole_consensus=float(np.median(values[labels == "hole"])),
+                  repair_background=float(max(resurfaced, smooth, asphalt, repaved)))
+    # Contrast whole prompt families. A single high "asphalt patch" score is
+    # common for both loose aggregate inside a hole and freshly filled asphalt.
+    result["cavity_contrast"] = float(values[labels == "cavity"].mean() - values[labels == "intact"].mean())
+    if not np.isfinite(result["cavity_contrast"]):
+        raise ValueError("Missing defect prompts")
+    return result
 
 
 
@@ -83,6 +89,14 @@ def quality(image, night=False):
         reject("REJECTED_OVEREXPOSED")
     if high - low < 18 or x.std() < 7 or small.entropy() < (1.6 if night else 3.1):
         reject("REJECTED_LOW_QUALITY")
+    # A screenshot can contain a genuine embedded photo. Check the whole
+    # frame for a dominant flat background and large runs of exact colours.
+    raster = np.asarray(image.convert("L"))
+    if (not (night and np.median(x) < 25)
+            and np.bincount(raster.ravel()).max() > .25 * raster.size
+            and np.mean((raster[1:, 1:] == raster[:-1, 1:]) &
+                        (raster[1:, 1:] == raster[1:, :-1])) > .6):
+        reject("REJECTED_UNSUPPORTED_EVIDENCE")
     laplace = x[:-2, 1:-1] + x[2:, 1:-1] + x[1:-1, :-2] + x[1:-1, 2:] - 4 * x[1:-1, 1:-1]
     if laplace.var() < float(os.getenv("PROOF_BLUR_MIN", "9")):
         reject("REJECTED_BLURRY")
@@ -91,7 +105,7 @@ def quality(image, night=False):
 def infer(image):
     try:
         values = scores(image)
-        if not all(k in values for k in (*GROUPS, "irrelevant", "unsupported", "hole", "embedding", "clear_roads")):
+        if not all(k in values for k in (*GROUPS, "irrelevant", "unsupported", "hole", "embedding", "clear_roads", "cavity", "intact", "surface", "cavity_contrast")):
             raise ValueError()
         return values
     except Exception as exc:
@@ -103,34 +117,49 @@ def pothole_support(v):
     """Require positive cavity evidence and competition against intact pavement."""
     hole = v["hole"]
     background = max(v["irrelevant"], v["unsupported"])
-    margin = hole - v["intact"]
+    margin = hole - v["repair_background"]
     return (hole >= .30 and hole >= background + .008
             and v["roads"] >= max(v[k] for k in GROUPS) - .01
             and margin >= -.005
-            and (v["damaged_street"] >= v["intact"] + .015
+            and (v["damaged_street"] >= v["repair_background"] + .015
                  or (margin >= .008 and v["hole_consensus"] >= .31)))
 
 
-def visible_pothole(image, center):
-    # Never let a small region override an unrelated or clean overall scene.
-    # Evaluate sequentially under file_data's memory lock, never as a batch.
-    full = infer(image.resize((224, 224), Image.Resampling.BICUBIC))
-    if any(v["roads"] < max(v["irrelevant"], v["unsupported"]) + .008
-           or v["roads"] < max(v[k] for k in GROUPS) - .027 for v in (center, full)):
-        return False
-    votes = sum(map(pothole_support, (center, full)))
-    if votes == 2 and image.width != image.height:
+def visible_pothole(image, scene):
+    """Only for plausible citizen road scenes. Regional evidence cannot override a scene rejection."""
+    def distinct(v):
+        # Combine mean prompt contrast with the strongest competing surface.
+        # A strong consensus can compensate for a near-tie on one prompt.
+        margin = v["cavity"] - max(v["intact"], v["surface"])
+        return (v["cavity"] >= .30 and v["cavity_contrast"] >= .025
+                and margin >= -.005 and margin + v["cavity_contrast"] >= .035
+                and v["cavity"] > max(v["unsupported"], v["irrelevant"]) + .025)
+
+    if distinct(scene):
         return True
-    if not votes and all(v["damaged_street"] < v["intact"] + .015 for v in (center, full)):
+    # Avoid treating isolated rough texture in a predominantly cracked or
+    # resurfaced image as a cavity.
+    if (scene["cavity_contrast"] < -.018 or
+            (scene["surface"] >= scene["cavity"] and scene["roads"] > scene["hole"] + .025)):
         return False
-    votes = min(votes, 1)
-    side = round(min(image.size) * .7)
-    top = image.height - side
-    for left in ((image.width - side) // 2, 0, image.width - side):
-        region = image.crop((left, top, left + side, image.height))
-        votes += pothole_support(infer(region))
-        if votes >= 2:
-            return True
+    # A second view can corroborate an oblique hole even when the centre
+    # alone is inconclusive. Avoid counting an identical square view twice.
+    votes = int(pothole_support(scene))
+    if votes and image.width != image.height:
+        with image.resize((224, 224), Image.Resampling.BICUBIC) as full:
+            if pothole_support(infer(full)):
+                return True
+    # Single-image runs keep peak activation memory bounded. Inspect foreground,
+    # then both road edges missed by the centre crop. Stop at first strong match.
+    w, h = image.size
+    side = round(min(w, h) * .57)
+    for x, y in ((.5, .85), (0, .62), (1, .62), (.5, .28)):
+        left, top = round((w-side)*x), round((h-side)*y)
+        with image.crop((left, top, left+side, top+side)) as patch:
+            region = infer(patch)
+            votes += int(pothole_support(region))
+            if distinct(region) or votes >= 2:
+                return True
     return False
 
 
@@ -146,7 +175,7 @@ def assess(image, category, description, after, findings, original):
     defect = v[target]
     hole = target == "roads" and re.search("pothol|pot hole|crater|khadd|खड्ड|गड्ढ",text)
     if hole:
-        defect = v["hole"]
+        defect = v["hole"] if after else max(v["hole"], v["cavity"])
     repaired = v.get("clear_"+target, defect)
     score = repaired if after else defect
     negative = max(("irrelevant","unsupported"), key=v.get)
@@ -155,13 +184,12 @@ def assess(image, category, description, after, findings, original):
         reject("REJECTED_UNSUPPORTED_EVIDENCE" if negative=="unsupported" else "REJECTED_IRRELEVANT")
     if winner != target and v[winner] > score+.052 and winner != "other" and v[winner] > .26:
         reject("REJECTED_CATEGORY_"+winner.upper())
-    if hole and not after:
-        if not visible_pothole(image, v):
-            findings.append("DEFECT_UNCLEAR")
-        return
     if score < .215 or score < v[negative]+.008 or score < v[winner]-.027 or target=="other":
         findings.append("UNCERTAIN_SCENE")
-    if not after and repaired > defect+.018:
+    if not after and hole:
+        if "UNCERTAIN_SCENE" in findings or not visible_pothole(image, v):
+            findings.append("DEFECT_UNCLEAR")
+    elif not after and repaired > defect+.018:
         findings.append("DEFECT_UNCLEAR")
     if after:
         # Defect and repair prompts overlap on ordinary road surfaces. A narrow
